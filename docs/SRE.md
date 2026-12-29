@@ -59,6 +59,7 @@ CandidateHub integrates an external LLM API (`Gemini`) and processes untrusted P
 - **Registration Guard:** Once the initial HR account exists, `/api/auth/register` requires an authenticated HR session (unless `ALLOW_SELF_REGISTRATION=true` is explicitly configured). **First-run note:** On a completely empty database, whoever registers first claims the initial HR account—run `scripts/seed_demo.py` (or create your HR account) before exposing the app on a shared network.
 - **Sessions:** Signed HS256 JWT (`exp` and `sub` required) stored in an `HttpOnly`, `SameSite=Lax` cookie (`Secure` flag enabled automatically when running in production HTTPS).
 - **Startup secret check:** Warn loudly in logs if `APP_SECRET_KEY` is still the placeholder default from `.env.example`, and fail fast with `RuntimeError` in `APP_ENV=production`.
+- **API Docs Exposure:** `/docs`, `/redoc`, and `/openapi.json` are enabled in `development` for debugging and automatically disabled (`404`) when `APP_ENV=production`.
 - **v1 Auth Limitation:** Single-process v1 does not enforce per-IP login attempt rate limiting inside FastAPI; deploy behind a reverse proxy rate limiter for internet-facing use.
 
 ---

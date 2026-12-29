@@ -15,6 +15,7 @@ from sqlalchemy.orm import Session
 from app.config import get_settings
 from app.database import check_db_health, engine as default_engine, get_db, init_db
 from app.routers.auth_routes import router as auth_router
+from app.routers.job_routes import router as job_router
 
 logging.basicConfig(
     level=logging.INFO,
@@ -37,25 +38,26 @@ def _check_upload_dir_writable(upload_dir) -> bool:
 
 def create_app(db_engine: Engine | None = None) -> FastAPI:
     """Construct and configure the CandidateHub FastAPI application."""
+    settings = get_settings()
     target_engine = db_engine or default_engine
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
         """Initialize SQLite tables and verify baseline configuration on boot."""
-        settings = get_settings()
+        boot_settings = get_settings()
         init_db(target_engine)
-        if settings.is_default_secret:
-            if settings.is_production:
+        if boot_settings.is_default_secret:
+            if boot_settings.is_production:
                 raise RuntimeError("APP_SECRET_KEY must be set to a strong secret in production.")
             logger.warning(
                 "APP_SECRET_KEY is using the placeholder default from .env.example; "
                 "set a random secret in .env before sharing or deploying."
             )
-        if not settings.is_llm_configured():
+        if not boot_settings.is_llm_configured():
             logger.info(
                 "LLM provider '%s' has no API key configured yet; "
                 "existing candidate review and search remain available.",
-                settings.llm_provider,
+                boot_settings.llm_provider,
             )
         yield
 
@@ -64,6 +66,9 @@ def create_app(db_engine: Engine | None = None) -> FastAPI:
         description="Human-in-the-loop resume screening and recruitment decision-support API.",
         version="0.1.0",
         lifespan=lifespan,
+        docs_url=None if settings.is_production else "/docs",
+        redoc_url=None if settings.is_production else "/redoc",
+        openapi_url=None if settings.is_production else "/openapi.json",
     )
 
     @application.middleware("http")
@@ -99,6 +104,7 @@ def create_app(db_engine: Engine | None = None) -> FastAPI:
         return JSONResponse(status_code=200 if healthy else 503, content=payload)
 
     application.include_router(auth_router)
+    application.include_router(job_router)
 
     return application
 

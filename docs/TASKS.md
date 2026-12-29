@@ -43,14 +43,13 @@ This document tracks the build of **CandidateHub** step by step. Each step is co
 
 ---
 
-## Step 4 — Job Openings Management & Match Weight Config
+## Step 4 — Job Openings Management & Match Weight Config [DONE]
 **Goal:** Let HR users create, view, edit, and archive job openings with required/preferred skills and configurable match weights.
 
-- **Files to update/create:**
-  - `app/schemas.py` — `JobCreate`, `JobUpdate`, `JobResponse` (validates non-empty skills and `required_weight + preferred_weight == 100`)
-  - `app/routers/job_routes.py` — `GET /api/jobs`, `POST /api/jobs`, `GET /api/jobs/{id}`, `PUT /api/jobs/{id}`, `PATCH /api/jobs/{id}/status`
-  - `tests/test_jobs.py`
-- **Verification:** Creating/editing jobs persists skills, experience thresholds, and weights; invalid weights return `422`.
+- [x] `app/schemas.py` — `clean_skill_list()`, `validate_skill_disjointness()`, `JobCreate`, `JobUpdate`, `JobStatusUpdate`, `JobResponse`
+- [x] `app/routers/job_routes.py` — `GET /api/jobs`, `POST /api/jobs`, `GET /api/jobs/{id}`, `PUT /api/jobs/{id}`, `PATCH /api/jobs/{id}/status` + audit logs
+- [x] `app/main.py` — Mounted `job_router` and disabled `/docs`/`/redoc`/`/openapi.json` in `APP_ENV=production`
+- [x] `tests/test_jobs.py` — Verified `401` guards, skill deduplication, disjointness, weight `== 100` validation, filtering, status toggles, and prod OpenAPI disablement
 
 ---
 

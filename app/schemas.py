@@ -4,10 +4,34 @@ from __future__ import annotations
 
 import re
 from datetime import datetime
+from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 EMAIL_PATTERN = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+
+
+def clean_skill_list(skills: list[str]) -> list[str]:
+    """Trim whitespace, drop blanks, and deduplicate skills case-insensitively."""
+    cleaned: list[str] = []
+    seen: set[str] = set()
+    for raw in skills:
+        normalized = " ".join(raw.split())
+        if not normalized:
+            continue
+        key = normalized.lower()
+        if key not in seen:
+            seen.add(key)
+            cleaned.append(normalized)
+    return cleaned
+
+
+def validate_skill_disjointness(required: list[str], preferred: list[str]) -> None:
+    """Reject overlap between required and preferred skill lists."""
+    req_keys = {s.lower() for s in required}
+    overlap = [s for s in preferred if s.lower() in req_keys]
+    if overlap:
+        raise ValueError(f"Skills cannot appear in both required and preferred lists: {', '.join(overlap)}")
 
 
 def _normalize_email(value: str) -> str:
@@ -80,3 +104,123 @@ class AuthResponse(BaseModel):
 
     message: str
     user: UserResponse
+
+
+class JobCreate(BaseModel):
+    """Payload to create a new job opening."""
+
+    title: str = Field(..., min_length=2, max_length=200)
+    department: str = Field(default="General", min_length=1, max_length=120)
+    location: str = Field(default="Remote", min_length=1, max_length=150)
+    employment_type: str = Field(default="Full-time", min_length=1, max_length=60)
+    min_experience_years: float = Field(default=0.0, ge=0.0, le=50.0)
+    description: str = Field(default="", max_length=10000)
+    required_skills: list[str] = Field(..., min_length=1)
+    preferred_skills: list[str] = Field(default_factory=list)
+    required_weight: int = Field(default=75, ge=1, le=100)
+    preferred_weight: int = Field(default=25, ge=0, le=99)
+
+    @field_validator("title", "department", "location", "employment_type")
+    @classmethod
+    def clean_short_text(cls, value: str) -> str:
+        cleaned = " ".join(value.split())
+        if not cleaned:
+            raise ValueError("Field cannot be blank.")
+        return cleaned
+
+    @field_validator("description")
+    @classmethod
+    def clean_description(cls, value: str) -> str:
+        return value.strip()
+
+    @field_validator("required_skills")
+    @classmethod
+    def validate_required_skills(cls, value: list[str]) -> list[str]:
+        cleaned = clean_skill_list(value)
+        if not cleaned:
+            raise ValueError("At least one non-empty required skill is needed.")
+        return cleaned
+
+    @field_validator("preferred_skills")
+    @classmethod
+    def validate_preferred_skills(cls, value: list[str]) -> list[str]:
+        return clean_skill_list(value)
+
+    @model_validator(mode="after")
+    def validate_weights_and_skills(self) -> "JobCreate":
+        if self.required_weight + self.preferred_weight != 100:
+            raise ValueError("required_weight and preferred_weight must sum to 100.")
+        validate_skill_disjointness(self.required_skills, self.preferred_skills)
+        return self
+
+
+class JobUpdate(BaseModel):
+    """Payload to update an existing job opening (supports partial or full updates)."""
+
+    title: str | None = Field(default=None, min_length=2, max_length=200)
+    department: str | None = Field(default=None, min_length=1, max_length=120)
+    location: str | None = Field(default=None, min_length=1, max_length=150)
+    employment_type: str | None = Field(default=None, min_length=1, max_length=60)
+    min_experience_years: float | None = Field(default=None, ge=0.0, le=50.0)
+    description: str | None = Field(default=None, max_length=10000)
+    required_skills: list[str] | None = None
+    preferred_skills: list[str] | None = None
+    required_weight: int | None = Field(default=None, ge=1, le=100)
+    preferred_weight: int | None = Field(default=None, ge=0, le=99)
+
+    @field_validator("title", "department", "location", "employment_type")
+    @classmethod
+    def clean_optional_text(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = " ".join(value.split())
+        if not cleaned:
+            raise ValueError("Field cannot be blank.")
+        return cleaned
+
+    @field_validator("description")
+    @classmethod
+    def clean_optional_description(cls, value: str | None) -> str | None:
+        return None if value is None else value.strip()
+
+    @field_validator("required_skills")
+    @classmethod
+    def clean_optional_required_skills(cls, value: list[str] | None) -> list[str] | None:
+        if value is None:
+            return None
+        cleaned = clean_skill_list(value)
+        if not cleaned:
+            raise ValueError("At least one non-empty required skill is needed.")
+        return cleaned
+
+    @field_validator("preferred_skills")
+    @classmethod
+    def clean_optional_preferred_skills(cls, value: list[str] | None) -> list[str] | None:
+        return None if value is None else clean_skill_list(value)
+
+
+class JobStatusUpdate(BaseModel):
+    """Payload to open or close a job opening."""
+
+    status: Literal["open", "closed"]
+
+
+class JobResponse(BaseModel):
+    """Serialized job opening returned by the API."""
+
+    id: int
+    title: str
+    department: str
+    location: str
+    employment_type: str
+    min_experience_years: float
+    description: str
+    required_skills: list[str]
+    preferred_skills: list[str]
+    required_weight: int
+    preferred_weight: int
+    status: str
+    created_by: int
+    candidate_count: int = 0
+    created_at: datetime
+    updated_at: datetime
