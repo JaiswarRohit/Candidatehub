@@ -9,20 +9,26 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 EMAIL_PATTERN = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+MAX_SKILLS_PER_LIST = 50
+MAX_SKILL_LENGTH = 80
 
 
 def clean_skill_list(skills: list[str]) -> list[str]:
-    """Trim whitespace, drop blanks, and deduplicate skills case-insensitively."""
+    """Trim whitespace, drop blanks, enforce length/count caps, and dedupe case-insensitively."""
     cleaned: list[str] = []
     seen: set[str] = set()
     for raw in skills:
         normalized = " ".join(raw.split())
         if not normalized:
             continue
+        if len(normalized) > MAX_SKILL_LENGTH:
+            raise ValueError(f"Skill '{normalized[:30]}...' exceeds {MAX_SKILL_LENGTH} characters.")
         key = normalized.lower()
         if key not in seen:
             seen.add(key)
             cleaned.append(normalized)
+    if len(cleaned) > MAX_SKILLS_PER_LIST:
+        raise ValueError(f"At most {MAX_SKILLS_PER_LIST} skills are allowed per list.")
     return cleaned
 
 

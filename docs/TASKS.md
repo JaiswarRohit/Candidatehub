@@ -53,15 +53,14 @@ This document tracks the build of **CandidateHub** step by step. Each step is co
 
 ---
 
-## Step 5 — PDF Processing, Gemini Extraction & Matching Engine
+## Step 5 — PDF Processing, Gemini Extraction & Matching Engine [DONE]
 **Goal:** Build the backend resume pipeline—PDF validation & extraction, Gemini structured evaluation with evidence quotes, deterministic skill-coverage math, and duplicate detection.
 
-- **Files to create:**
-  - `app/services/pdf_parser.py` — `validate_pdf_upload()`, `compute_sha256()`, `extract_text_from_pdf()`, `save_pdf_safely()`
-  - `app/services/llm.py` — `analyze_resume()`, `build_evaluation_prompt()`, strict Pydantic validation on LLM JSON, Gemini REST call (+ optional Groq/Ollama config)
-  - `app/services/matching.py` — `normalize_text()`, `verify_evidence_quotes()`, `calculate_skill_coverage()`, `detect_likely_duplicates()`, `apply_human_overrides()`
-  - `tests/test_pdf_and_matching.py`
-- **Verification:** Corrupt/empty/non-PDF files fail cleanly; match % math is deterministic; evidence quotes are checked against PDF text; duplicates flag accurately.
+- [x] Step 4 polish — Added skill count/length bounds (`app/schemas.py`), detailed changed-field audit logs (`app/routers/job_routes.py`), and automatic evaluation refresh on job edits
+- [x] `app/services/__init__.py` & `app/services/pdf_parser.py` — `validate_pdf_upload()`, `compute_file_sha256()`, `compute_text_sha256()`, `extract_text_from_pdf()`, `save_pdf_safely()`, `resolve_stored_pdf()`, `delete_stored_pdf()`
+- [x] `app/services/llm.py` — `analyze_resume()`, `build_evaluation_prompt()`, Pydantic `LLMResumeAnalysis`, Gemini REST call (`x-goog-api-key` header, bounded `429`/`503` retries) + optional Groq/Ollama support
+- [x] `app/services/matching.py` — `verify_evidence_quote()`, `reconcile_skill_matches()`, `calculate_skill_coverage()`, `assess_experience_fit()`, `detect_likely_duplicates()`, `refresh_job_candidate_evaluations()`
+- [x] `tests/test_pdf_and_matching.py` & `tests/test_jobs.py` — Verified PDF checks, mocked Gemini client, quote verification, coverage math, duplicate detection, and job-edit refresh
 
 ---
 

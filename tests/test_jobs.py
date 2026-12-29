@@ -128,6 +128,24 @@ def test_create_job_validation_rejects_bad_weights_overlap_and_empty_skills(auth
         == 422
     )
 
+    # Skill too long (> 80 chars)
+    assert (
+        auth_client.post(
+            "/api/jobs",
+            json={"title": "Role F", "required_skills": ["x" * 81]},
+        ).status_code
+        == 422
+    )
+
+    # Too many skills (> 50)
+    assert (
+        auth_client.post(
+            "/api/jobs",
+            json={"title": "Role G", "required_skills": [f"Skill{i}" for i in range(51)]},
+        ).status_code
+        == 422
+    )
+
 
 def test_list_search_update_and_status_toggle(auth_client):
     j1 = auth_client.post(
@@ -168,6 +186,19 @@ def test_list_search_update_and_status_toggle(auth_client):
     assert upd.json()["required_skills"] == ["Python", "FastAPI", "SQLite"]
     assert upd.json()["required_weight"] == 70
     assert upd.json()["preferred_weight"] == 30
+
+    with auth_client.db_session_factory() as db:
+        upd_audit = db.scalar(
+            select(AuditLog).where(
+                AuditLog.entity_type == "job",
+                AuditLog.entity_id == j1["id"],
+                AuditLog.action == "updated_fields",
+            )
+        )
+        assert upd_audit is not None
+        assert "min_experience_years" in upd_audit.details
+        assert "required_skills" in upd_audit.details
+        assert "required_weight" in upd_audit.details
 
     # Partial weight update without matching preferred_weight fails (60 + 30 != 100)
     bad_upd = auth_client.put(f"/api/jobs/{j1['id']}", json={"required_weight": 60})

@@ -16,6 +16,7 @@ from app.schemas import (
     JobUpdate,
     validate_skill_disjointness,
 )
+from app.services.matching import refresh_job_candidate_evaluations
 
 router = APIRouter(prefix="/api/jobs", tags=["jobs"])
 
@@ -184,25 +185,49 @@ def update_job(
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc))
 
-    if payload.title is not None:
-        job.title = payload.title
-    if payload.department is not None:
-        job.department = payload.department
-    if payload.location is not None:
-        job.location = payload.location
-    if payload.employment_type is not None:
-        job.employment_type = payload.employment_type
-    if payload.min_experience_years is not None:
-        job.min_experience_years = payload.min_experience_years
-    if payload.description is not None:
-        job.description = payload.description
+    changed_fields: list[str] = []
+    field_updates = {
+        "title": payload.title,
+        "department": payload.department,
+        "location": payload.location,
+        "employment_type": payload.employment_type,
+        "min_experience_years": payload.min_experience_years,
+        "description": payload.description,
+    }
+    for field_name, new_val in field_updates.items():
+        if new_val is not None and getattr(job, field_name) != new_val:
+            setattr(job, field_name, new_val)
+            changed_fields.append(field_name)
 
-    job.required_skills_json = new_required
-    job.preferred_skills_json = new_preferred
-    job.required_weight = new_req_weight
-    job.preferred_weight = new_pref_weight
+    if list(job.required_skills_json) != new_required:
+        job.required_skills_json = new_required
+        changed_fields.append("required_skills")
+    if list(job.preferred_skills_json) != new_preferred:
+        job.preferred_skills_json = new_preferred
+        changed_fields.append("preferred_skills")
+    if job.required_weight != new_req_weight:
+        job.required_weight = new_req_weight
+        changed_fields.append("required_weight")
+    if job.preferred_weight != new_pref_weight:
+        job.preferred_weight = new_pref_weight
+        changed_fields.append("preferred_weight")
 
-    _record_job_audit(db, current_user.id, job.id, "updated_fields", f"Updated job '{job.title}'")
+    if any(
+        f in changed_fields
+        for f in (
+            "min_experience_years",
+            "required_skills",
+            "preferred_skills",
+            "required_weight",
+            "preferred_weight",
+        )
+    ):
+        refresh_job_candidate_evaluations(db, job)
+
+    summary = ", ".join(changed_fields) if changed_fields else "no field changes"
+    _record_job_audit(
+        db, current_user.id, job.id, "updated_fields", f"Updated job '{job.title}' ({summary})"
+    )
     db.commit()
     db.refresh(job)
 
