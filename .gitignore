@@ -1,0 +1,27 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+.pytest_cache/
+
+# Secrets & local configuration
+.env
+.env.local
+
+# Local runtime storage (database & uploaded PDFs)
+data/
+uploads/
+*.db
+*.sqlite
+*.sqlite3
+
+# Generated demo PDFs (can be regenerated via scripts/seed_demo.py)
+sample_resumes/
+
+# IDE / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

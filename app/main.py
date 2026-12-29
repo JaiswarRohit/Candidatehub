@@ -1,0 +1,106 @@
+"""FastAPI application entrypoint, startup checks, logging, and health check."""
+
+from __future__ import annotations
+
+import logging
+import time
+import uuid
+from contextlib import asynccontextmanager
+
+from fastapi import Depends, FastAPI, Request
+from fastapi.responses import JSONResponse
+from sqlalchemy.engine import Engine
+from sqlalchemy.orm import Session
+
+from app.config import get_settings
+from app.database import check_db_health, engine as default_engine, get_db, init_db
+from app.routers.auth_routes import router as auth_router
+
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s | %(levelname)s | %(name)s | %(message)s",
+)
+logger = logging.getLogger("candidatehub")
+
+
+def _check_upload_dir_writable(upload_dir) -> bool:
+    """Confirm upload directory exists and allows creating/removing files."""
+    try:
+        upload_dir.mkdir(parents=True, exist_ok=True)
+        probe = upload_dir / f".probe-{uuid.uuid4().hex}"
+        probe.write_text("ok", encoding="utf-8")
+        probe.unlink()
+        return True
+    except OSError:
+        return False
+
+
+def create_app(db_engine: Engine | None = None) -> FastAPI:
+    """Construct and configure the CandidateHub FastAPI application."""
+    target_engine = db_engine or default_engine
+
+    @asynccontextmanager
+    async def lifespan(_app: FastAPI):
+        """Initialize SQLite tables and verify baseline configuration on boot."""
+        settings = get_settings()
+        init_db(target_engine)
+        if settings.is_default_secret:
+            if settings.is_production:
+                raise RuntimeError("APP_SECRET_KEY must be set to a strong secret in production.")
+            logger.warning(
+                "APP_SECRET_KEY is using the placeholder default from .env.example; "
+                "set a random secret in .env before sharing or deploying."
+            )
+        if not settings.is_llm_configured():
+            logger.info(
+                "LLM provider '%s' has no API key configured yet; "
+                "existing candidate review and search remain available.",
+                settings.llm_provider,
+            )
+        yield
+
+    application = FastAPI(
+        title="CandidateHub",
+        description="Human-in-the-loop resume screening and recruitment decision-support API.",
+        version="0.1.0",
+        lifespan=lifespan,
+    )
+
+    @application.middleware("http")
+    async def log_requests(request: Request, call_next):
+        """Log request method, path, status, and latency without leaking headers or bodies."""
+        start = time.perf_counter()
+        response = await call_next(request)
+        elapsed_ms = (time.perf_counter() - start) * 1000
+        logger.info(
+            "%s %s -> %s (%.1fms)",
+            request.method,
+            request.url.path,
+            response.status_code,
+            elapsed_ms,
+        )
+        return response
+
+    @application.get("/health", tags=["system"])
+    def health_check(db: Session = Depends(get_db)):
+        """Return readiness status for database, upload storage, and LLM configuration."""
+        settings = get_settings()
+        db_ok = check_db_health(db)
+        storage_ok = _check_upload_dir_writable(settings.upload_dir)
+        healthy = db_ok and storage_ok
+
+        payload = {
+            "status": "ok" if healthy else "degraded",
+            "database": "ok" if db_ok else "error",
+            "storage": "ok" if storage_ok else "error",
+            "llm_provider": settings.llm_provider,
+            "llm_configured": settings.is_llm_configured(),
+        }
+        return JSONResponse(status_code=200 if healthy else 503, content=payload)
+
+    application.include_router(auth_router)
+
+    return application
+
+
+app = create_app()

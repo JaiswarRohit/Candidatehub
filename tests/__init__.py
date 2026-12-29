@@ -1,0 +1,1 @@
+"""CandidateHub automated test suite."""
