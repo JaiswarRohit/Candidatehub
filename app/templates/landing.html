@@ -6,6 +6,7 @@
   <title>CandidateHub — AI-assisted resume review for HR teams</title>
   <meta name="description" content="CandidateHub reads PDF resumes, matches them to your job's skills, and shows the resume sentence behind every match. HR makes every decision." />
   <link rel="stylesheet" href="/static/css/landing.css" />
+  <script src="/static/js/theme.js"></script>
 </head>
 {#- Public page: static content only. Screenshots and numbers come from the fake seed_demo data, never the real DB. -#}
 {% set cta_href = "/dashboard" if signed_in else "/login" %}
@@ -304,6 +305,5 @@
     <span>CandidateHub — internal HR tool</span>
     <span>Access is limited to authorized HR reviewers.</span>
   </footer>
-  <script src="/static/js/theme.js"></script>
 </body>
 </html>

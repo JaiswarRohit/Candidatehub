@@ -1,7 +1,7 @@
 # CandidateHub — Site Reliability Engineering (SRE) & Operations Guide
 
 ## 1. Reliability Principles
-CandidateHub integrates an external LLM API (`Gemini`) and processes untrusted PDF uploads on SQLite locally or PostgreSQL (Supabase) when deployed on Google Cloud Run. Reliability focuses on three core ideas:
+CandidateHub integrates an external LLM API (`Gemini`) and processes untrusted PDF uploads on SQLite locally or PostgreSQL (Supabase) when deployed (Firebase Hosting -> Google Cloud Run). Reliability focuses on three core ideas:
 1. **Graceful degradation:** If the Gemini API is down, misconfigured, or rate-limited (`429`), HR users can still log in, manage jobs, search/filter candidates, view stored PDFs, edit fields, and update statuses without disruption.
 2. **Fail-closed security:** Unauthenticated requests never access candidate records, evaluations, or PDF files. Secrets stay strictly server-side.
 3. **No silent corruption:** Failed PDF parses or invalid LLM JSON never insert half-baked candidate records into SQLite.
@@ -69,8 +69,9 @@ CandidateHub integrates an external LLM API (`Gemini`) and processes untrusted P
 - **Startup secret check:** Warn loudly in logs if `APP_SECRET_KEY` is still the placeholder default from `.env.example`, and fail fast with `RuntimeError` in `APP_ENV=production`.
 - **API Docs Exposure:** `/docs`, `/redoc`, and `/openapi.json` are enabled in `development` for debugging and automatically disabled (`404`) when `APP_ENV=production`.
 - **Google Sign-In (optional):** Enabled only when `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` are set. Google proves identity, not authorization: only existing HR users or emails in `GOOGLE_ALLOWED_EMAILS` get a session, and unknown Google accounts are never auto-created. The flow uses a random `state` plus PKCE in a signed 5-minute `HttpOnly` cookie, and requires `email_verified`, the Google issuer, our client ID as audience, and an unexpired token. The ID token signature is not re-verified because it is received directly from Google's token endpoint over TLS, authenticated with the client secret (allowed by Google's OpenID Connect docs).
-- **Login lockout:** 5 failed attempts per email or 20 per client IP within 15 minutes return `429` with `Retry-After`. Counts live in memory, so run one worker (`--max-instances 1` on Cloud Run). Behind a proxy (`BEHIND_PROXY=true`, set in the `Dockerfile`), the client IP is the **last** `X-Forwarded-For` entry, which the proxy appends; earlier entries are visitor-supplied and ignored.
+- **Login lockout:** 5 failed attempts per email or 20 per client IP within 15 minutes return `429` with `Retry-After`. Counts live in memory, so run one worker (Render Free runs one container; use `--max-instances 1` on Cloud Run). Behind proxies, `TRUSTED_PROXY_HOPS` says how many append to `X-Forwarded-For` (`1` = Render or Cloud Run directly, the `Dockerfile` default; `2` = Firebase Hosting -> Cloud Run). The client IP is that many entries from the end; earlier entries are visitor-supplied and ignored. Known gap: behind Firebase Hosting, the `*.run.app` address stays public, and requests sent there directly with hops `2` can fake the per-IP key; the per-email limit still applies.
 - **Prompt injection:** The prompt marks resume text as untrusted data and strips `"""` so a resume cannot close its block. Resume text that looks like instructions to an AI is flagged to HR with a red banner (`find_ai_instructions()`).
+- **Cookies & caching behind Firebase Hosting:** Hosting forwards only a cookie named `__session`, so the sign-in cookie uses that name and the theme is also kept in `localStorage`. Google Sign-In's flow cookie is dropped, so SSO is not offered on the `web.app` address. Every non-static response sends `Cache-Control: private, no-store` so the CDN never stores per-user pages, API data, or PDFs.
 - **Deploy uploads:** `.gcloudignore` and `.dockerignore` keep `.env`, `cloudrun.env.yaml`, `data/`, and `uploads/` out of Cloud Build and the image.
 
 ---
@@ -86,5 +87,7 @@ CandidateHub integrates an external LLM API (`Gemini`) and processes untrusted P
 | `database is locked` during heavy testing | Multiple parallel writers on SQLite | Check `WAL` mode active in `/health` / logs; for multi-user prod scale, set `DATABASE_URL` to PostgreSQL (Supabase) |
 | `/health` shows `"storage": "error"` on Cloud Run | Supabase bucket missing, public, or wrong `SUPABASE_SECRET_KEY` | Create a **private** `resumes` bucket, check the key, redeploy |
 | Upload or PDF view returns `503: PDF storage ...` | Supabase Storage unreachable or refused the request | Check Supabase status and the project is not paused, then retry |
-| Everyone gets `429` at sign-in on Cloud Run | `BEHIND_PROXY` unset, so all visitors share the proxy's IP | Deploy with the provided `Dockerfile` (sets `BEHIND_PROXY=true`) |
+| Everyone gets `429` at sign-in online | `TRUSTED_PROXY_HOPS` does not match the proxies, so all visitors share a proxy IP | Use `TRUSTED_PROXY_HOPS: "2"` behind Firebase Hosting, `1` for the Cloud Run address only |
+| Upload shows an error on `web.app` but the candidate appears later | Firebase Hosting's 60-second request limit; the app finished after Firebase stopped waiting | Refresh the candidate list before re-uploading (a repeat upload is flagged as a duplicate) |
+| `web.app` shows Firebase's 404 or "Site Not Found" | Hosting not deployed, or `firebase.json` service/region differs from the Cloud Run service | Match `serviceId`/`region` to the `gcloud run deploy` values, then `firebase deploy --only hosting` |
 | `/health` shows `"database": "error"` on Cloud Run | Direct (IPv6) Supabase URL, wrong password, or paused project | Use the Session pooler URL; restore the project in Supabase |

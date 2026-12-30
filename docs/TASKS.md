@@ -104,20 +104,22 @@ This document tracks the build of **CandidateHub** step by step. Each step is co
 - [x] `app/services/pdf_parser.py` — `MAX_PDF_PAGES = 5`
 - [x] `app/services/llm.py` — Prompt rule 0 (resume text is untrusted data), `"""` stripped from resume text, non-JSON `200` replies -> clean `502`
 - [x] `app/services/matching.py` — `add_reciprocal_warnings()`, `remove_warnings_pointing_to()` (two-sided duplicate warnings), `find_ai_instructions()` (hidden-instruction banner), `verified_strengths()`
-- [x] `app/templates/_theme_toggle.html`, `app/static/js/theme.js`, `app/static/css/app.css` — Light/dark theme from the `ch_theme` cookie (no flash), toggle on every page; animated login background
+- [x] `app/templates/_theme_toggle.html`, `app/static/js/theme.js`, `app/static/css/app.css` — Light/dark theme from the `ch_theme` cookie and `localStorage`, applied in `<head>` (no flash), toggle on every page; animated login background
 - [x] `requirements-dev.txt` (test tools split out), `.gitattributes` (LF line endings)
 - [x] Tests in `tests/test_auth.py`, `tests/test_pdf_and_matching.py`, `tests/test_human_review.py`, `tests/test_pages_and_seed.py`
 
 ---
 
-## Step 10 — Online Deployment (Google Cloud Run + Supabase) [DONE, live test pending]
+## Step 10 — Online Deployment (Render / Cloud Run + Supabase) [DONE, live test pending]
 **Goal:** Run the same app online with data kept outside the container.
 
 - [x] `app/services/storage.py` — `save_pdf()`, `read_pdf()`, `delete_pdf()`, `storage_ok()`: local `UPLOAD_DIR`, or a private Supabase Storage bucket when `SUPABASE_URL` + `SUPABASE_SECRET_KEY` are set
-- [x] `app/config.py` & `app/database.py` — Supabase `postgres://` URLs use `psycopg` 3; `pool_pre_ping`; pooler-safe prepared statements; row level security enabled on Postgres tables; `BEHIND_PROXY`
-- [x] `app/routers/auth_routes.py` — Behind a proxy, the lockout uses the proxy-appended (last) `X-Forwarded-For` entry
+- [x] `app/config.py` & `app/database.py` — Supabase `postgres://` URLs use `psycopg` 3; `pool_pre_ping`; pooler-safe prepared statements; row level security enabled on Postgres tables; `TRUSTED_PROXY_HOPS`
+- [x] `app/routers/auth_routes.py` — Behind proxies, the lockout uses the `X-Forwarded-For` entry written by the first trusted proxy (`TRUSTED_PROXY_HOPS`)
+- [x] `app/auth.py`, `app/main.py`, `app/static/js/theme.js` — Sign-in cookie named `__session` (the only cookie Firebase Hosting forwards), theme kept in `localStorage`, `Cache-Control: private, no-store` on all non-static responses
+- [x] `firebase.json` & `firebase-public/` — Hosting rewrites every path to the `candidatehub` Cloud Run service
 - [x] `app/services/llm.py` & `app/services/pdf_parser.py` — Values longer than their column are dropped/shortened (Postgres enforces lengths)
 - [x] `Dockerfile`, `.dockerignore`, `.gcloudignore` — Single-worker image; secrets and local data never uploaded
-- [x] `README.md` — "Deploy Online (Google Cloud Run + Supabase)" steps
-- [ ] First deploy: `/health` reports `ok` for database and storage, and one fake resume uploads and downloads
+- [x] `README.md` — "Deploy Online" guides for Render + Supabase (free, no card) and Firebase Hosting + Cloud Run
+- [ ] First deploy: `/health` reports `ok` for database and storage, sign-in works, and one fake resume uploads and downloads
 

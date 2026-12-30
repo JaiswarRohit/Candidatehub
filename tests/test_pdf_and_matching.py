@@ -140,6 +140,14 @@ def test_supabase_database_url_uses_psycopg_driver(monkeypatch):
         monkeypatch.setenv("DATABASE_URL", raw)
         get_settings.cache_clear()
         assert get_settings().database_url == "postgresql+psycopg://u:p@db.example.test:5432/postgres"
+
+    # Password pasted with a raw '@' (and other specials): encoded, host stays intact.
+    monkeypatch.setenv("DATABASE_URL", "postgresql://postgres.ref:pa@ss:w/rd@pool.example.test:5432/postgres")
+    get_settings.cache_clear()
+    from sqlalchemy.engine import make_url
+
+    url = make_url(get_settings().database_url)
+    assert (url.host, url.port, url.username, url.password) == ("pool.example.test", 5432, "postgres.ref", "pa@ss:w/rd")
     get_settings.cache_clear()
 
 

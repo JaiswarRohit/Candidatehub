@@ -6,6 +6,7 @@ import os
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
+from urllib.parse import quote
 
 from dotenv import load_dotenv
 
@@ -46,7 +47,7 @@ class Settings:
     supabase_url: str = ""
     supabase_secret_key: str = ""
     supabase_bucket: str = "resumes"
-    behind_proxy: bool = False
+    trusted_proxy_hops: int = 0
 
     @property
     def uses_supabase_storage(self) -> bool:
@@ -80,6 +81,19 @@ class Settings:
         return False
 
 
+def _encode_raw_password(db_url: str) -> str:
+    """Percent-encode a password pasted raw into the URL (e.g. Supabase's string with '@' or '/' in it).
+
+    The host follows the last '@'; an '@', '/', '?' or '#' before it can only be part of a raw password.
+    """
+    scheme, sep, rest = db_url.partition("://")
+    userinfo, at, host_and_path = rest.rpartition("@")
+    if not sep or not at or not any(ch in userinfo for ch in "@/?#"):
+        return db_url
+    user, colon, password = userinfo.partition(":")
+    return f"{scheme}://{user}{colon}{quote(password, safe='')}@{host_and_path}"
+
+
 @lru_cache(maxsize=1)
 def get_settings() -> Settings:
     """Build and cache application settings from environment variables."""
@@ -93,6 +107,7 @@ def get_settings() -> Settings:
     for prefix in ("postgres://", "postgresql://"):
         if raw_db_url.startswith(prefix):
             raw_db_url = "postgresql+psycopg://" + raw_db_url.removeprefix(prefix)
+    raw_db_url = _encode_raw_password(raw_db_url)
 
     return Settings(
         app_env=os.getenv("APP_ENV", "development").strip(),
@@ -118,5 +133,5 @@ def get_settings() -> Settings:
         supabase_url=os.getenv("SUPABASE_URL", "").strip().rstrip("/"),
         supabase_secret_key=os.getenv("SUPABASE_SECRET_KEY", "").strip(),
         supabase_bucket=os.getenv("SUPABASE_BUCKET", "resumes").strip() or "resumes",
-        behind_proxy=os.getenv("BEHIND_PROXY", "false").strip().lower() in {"1", "true", "yes"},
+        trusted_proxy_hops=max(0, int(os.getenv("TRUSTED_PROXY_HOPS", "0").strip() or "0")),
     )

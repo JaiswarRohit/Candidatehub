@@ -79,10 +79,12 @@ def register(
 
 def _client_ip(request: Request) -> str:
     """Visitor IP for the login lockout."""
-    forwarded = request.headers.get("x-forwarded-for", "")
-    if get_settings().behind_proxy and forwarded.strip():
-        # The host's proxy (Cloud Run, Render) appends the real IP last; earlier entries are visitor-supplied.
-        return forwarded.rsplit(",", 1)[-1].strip()
+    hops = get_settings().trusted_proxy_hops
+    entries = [e.strip() for e in request.headers.get("x-forwarded-for", "").split(",") if e.strip()]
+    if hops and entries:
+        # Each trusted proxy appends one entry, so the visitor is `hops` from the end
+        # (1 = Cloud Run directly, 2 = Firebase Hosting -> Cloud Run); earlier entries are visitor-supplied.
+        return entries[-hops] if len(entries) >= hops else entries[0]
     return request.client.host if request.client else "unknown"
 
 

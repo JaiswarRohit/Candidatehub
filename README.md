@@ -29,7 +29,7 @@ CandidateHub is an internal HR recruitment workspace built with **FastAPI**, **S
 
 ### 1. Clone & Create Virtual Environment
 ```powershell
-git clone <your-repo-url>
+git clone https://github.com/JaiswarRohit/Candidatehub.git
 cd ZzInterview_Project
 python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
@@ -77,45 +77,51 @@ Tests run against isolated temporary SQLite databases and temporary upload direc
 
 ---
 
-## Deploy Online (Google Cloud Run + Supabase)
+## Deploy Online (Render + Supabase — Free, No Credit Card)
 
-Cloud Run runs the app from the `Dockerfile`; Supabase keeps the data (Postgres database + private PDF bucket). Locally nothing changes: without the Supabase settings the app uses SQLite and `uploads/`.
+**Render** runs the Python/FastAPI app from the `Dockerfile`; **Supabase** keeps your data persistently (Postgres database + private PDF bucket). Locally nothing changes: without these settings the app uses SQLite and `uploads/`.
 
-**1. Supabase (data)**
-- Create a project (pick a region near your Cloud Run region). In **Storage**, create a bucket named `resumes` and keep it **private**.
-- In **Project Settings > Data API**, turn the Data API off. The app does not use it, and it also enables row level security on its tables as a second lock.
-- Copy: **Connect > Session pooler** connection string (fill in the database password), the **Project URL**, and a **secret key** (Project Settings > API Keys).
+**1. Supabase (database & private PDF storage)**
+- Create a free project at **supabase.com** (e.g. EU West or US East). In **Storage**, create a bucket named `resumes` and keep **Public bucket OFF (Private)**.
+- In **Project Settings > Data API**, turn the Data API off. The app uses SQLAlchemy directly and also enables Row Level Security on all tables on boot.
+- Copy: **Connect > Direct (Connection string) > Type: URI > Method: Session pooler** (fill in your DB password), **Project URL** (`SUPABASE_URL`), and server **Secret key** (`SUPABASE_SECRET_KEY`, never `anon` or `publishable`).
 
-**2. Google Cloud (hosting)**
-- Create a project and turn on billing (the pay-as-you-go plan, called Blaze in Firebase). Small apps stay inside Cloud Run's monthly free quota, but **set a budget alert** (Billing > Budgets & alerts) so a surprise shows up early.
-- Install the [Google Cloud CLI](https://cloud.google.com/sdk/docs/install), then `gcloud auth login` and `gcloud config set project <project-id>`.
+**2. Render (Docker web host — no card)**
+- Generate a fresh production secret locally: `python -c "import secrets; print(secrets.token_hex(32))"`.
+- At **render.com**, click **+ New > Web Service**, connect `JaiswarRohit/Candidatehub` (`main`), set **Language / Runtime** to **`Docker`**, pick a region near your Supabase project (e.g. Frankfurt for `eu-west-1`), and pick the **Free** plan.
+- Add Environment Variables: `APP_ENV=production`, `APP_SECRET_KEY`, `DATABASE_URL` (Session pooler string), `SUPABASE_URL`, `SUPABASE_SECRET_KEY`, `SUPABASE_BUCKET=resumes`, `LLM_PROVIDER=gemini`, `GEMINI_API_KEY`, `GEMINI_MODEL=gemini-3-flash-preview`. Set Health Check Path to `/health` (`TRUSTED_PROXY_HOPS=1` is already set in `Dockerfile`).
+- Open `https://<your-service>.onrender.com/health` (`database` and `storage` must both say `ok`), then **immediately** open `/login` and click **Create HR Account** to register Account #1 before locking self-registration.
 
-**3. Settings file** — create `cloudrun.env.yaml` in the project folder. It is git-ignored and never uploaded by `gcloud`:
+---
+
+### Alternative: Firebase Hosting + Google Cloud Run + Supabase (Blaze Plan Required)
+
+If you prefer a `web.app` URL and have a billing card on Firebase's **Blaze** plan (monthly free quota applies; set a budget alert):
+
+**1. Firebase CLI setup:** create a project on Blaze, install `gcloud` + `firebase-tools`, then run `gcloud auth login`, `gcloud config set project <project-id>`, `firebase login`, `firebase use --add <project-id>`.
+**2. Create `cloudrun.env.yaml`** in the project folder (git-ignored and `.gcloudignore`-excluded):
 ```yaml
 APP_ENV: production
-APP_SECRET_KEY: "<new random value from the command below>"
+APP_SECRET_KEY: "<new 64-char random hex secret>"
 DATABASE_URL: "<Supabase session pooler string>"
 SUPABASE_URL: "https://<ref>.supabase.co"
 SUPABASE_SECRET_KEY: "<Supabase secret key>"
 SUPABASE_BUCKET: resumes
 LLM_PROVIDER: gemini
 GEMINI_API_KEY: "<your key>"
+TRUSTED_PROXY_HOPS: "2"
 ```
-New secret: `python -c "import secrets; print(secrets.token_hex(32))"`. Never reuse your local one.
-
-**4. Deploy** (from the project folder; Cloud Build builds the `Dockerfile` for you, no local Docker needed):
+**3. Deploy & verify:**
 ```powershell
-gcloud run deploy candidatehub --source . --region <region> --allow-unauthenticated --max-instances 1 --env-vars-file cloudrun.env.yaml
+gcloud run deploy candidatehub --source . --region us-central1 --allow-unauthenticated --max-instances 1 --env-vars-file cloudrun.env.yaml
+firebase deploy --only hosting
 ```
-- `--allow-unauthenticated` makes the site reachable; the app's own login still protects all candidate data.
-- `--max-instances 1` is required: login lockout counts are kept in memory.
-- Open `https://<service-url>/health`: `storage` must say `ok` (it reports an error if the bucket is public or the key is wrong).
+Open `https://<project-id>.web.app/health` and register your HR account at `/login`.
 
-**5. Right after the first deploy, register your HR account.** On an empty database the first registration becomes HR.
-
-**6. Optional Google Sign-In:** add `https://<service-url>/api/auth/google/callback` as a redirect URI, and add the `GOOGLE_*` keys to `cloudrun.env.yaml`, then deploy again.
-
-Notes: Cloud Run stops the app when idle, so the first visit after a quiet period takes a few seconds. Supabase's free plan pauses a project after a week without activity. Each deploy stores a new image in Artifact Registry; delete old ones to stay inside its free storage. Resumes are personal data: they are stored in Supabase and sent to the AI provider.
+**Hosting notes**
+- **Google Sign-In on `web.app`:** Firebase Hosting forwards only `__session` and drops the OAuth flow cookie, so use email/password on `web.app` (Google Sign-In works directly on Render).
+- **Sleep / pause limits:** Render free sleeps after 15 min idle (~50s wake-up); Cloud Run scales to zero cleanly; Supabase pauses free projects after 7 days with zero activity; Firebase Hosting times out requests at 60s.
+- Resumes contain personal data: they are stored in Supabase and sent to the configured AI provider.
 
 ## Optional: Google Sign-In (SSO) Setup
 Password login works with no extra setup. To enable the **"Sign in with Google"** button on `/login`:
@@ -140,7 +146,7 @@ Password login works with no extra setup. To enable the **"Sign in with Google"*
   - `llm.py` — Gemini REST client (`x-goog-api-key` header, bounded `429`/`503` retries, lenient Pydantic JSON recovery, optional Groq/Ollama support)
   - `matching.py` — Typography-aware quote verification, deterministic skill coverage math, two-sided duplicate detection, hidden AI-instruction detection, and job-edit recalculation
 - **Database (`app/models.py`, `app/database.py`):** SQLite in `WAL` mode with foreign keys enabled locally, or PostgreSQL (Supabase) when `DATABASE_URL` points there (`users`, `jobs`, `candidates`, `evaluations`, `audit_logs`, `revoked_tokens`).
-- **Deployment (`Dockerfile`, `.dockerignore`, `.gcloudignore`):** single-worker container for Google Cloud Run; secrets and local data are never copied into the image or uploaded.
+- **Deployment (`Dockerfile`, `firebase.json`, `.dockerignore`, `.gcloudignore`):** single-worker container deployable on Render (no card) or Google Cloud Run behind Firebase Hosting; secrets and local data are never copied into the image or uploaded.
 - Detailed specs and diagrams live in [docs/SRS.md](docs/SRS.md), [docs/SPEC.md](docs/SPEC.md), [docs/SRE.md](docs/SRE.md), and [docs/TASKS.md](docs/TASKS.md). PDF copies can be generated locally with `scripts/export_docs_pdf.py` (not committed).
 
 ---
@@ -153,7 +159,7 @@ Password login works with no extra setup. To enable the **"Sign in with Google"*
 ## Known Limitations & Assumptions
 1. **Text-based PDFs only (No OCR):** Image-only scanned PDFs or encrypted PDFs are rejected cleanly with HTTP `422` rather than returning empty or guessed data. Resumes over 5 pages are rejected too.
 2. **No automated migrations (v1):** Tables are created on startup, but changes to existing tables are not migrated. Locally, delete `data/candidatehub.db` and restart; on Supabase, change the table by hand or start a fresh database.
-3. **Single instance only:** Login lockout counts live in memory, so run one worker locally and `--max-instances 1` on Cloud Run. Counts reset when the app restarts.
+3. **Single instance only:** Login lockout counts live in memory, so run one worker locally, on Render Free, or `--max-instances 1` on Cloud Run. Counts reset when the app restarts. If using Firebase Hosting in front of Cloud Run, the `*.run.app` address also stays reachable and requests sent there directly can fake the IP used for the per-IP limit (the per-email limit still applies).
 4. **Gemini free-tier privacy & prompt injection:** Google AI Studio free-tier inputs may be used for model improvement (use synthetic/sample resumes, or a paid plan for real ones). Resume text is untrusted input: the prompt tells the AI to treat it as data only, hidden instructions are flagged to HR, and strict JSON schema parsing, quote verification, `clean_links()`, CSP headers, and HTML/DOM escaping prevent injected markup or links from executing in the HR UI.
 5. **Audit log detail granularity:** `audit_logs` records which fields changed and action summaries, not full before/after field diffs.
 6. **Not yet tested on a live Supabase project:** the Postgres schema and queries are checked against the Postgres dialect, and Supabase Storage calls are covered by mocked tests; run the `/health` check and one fake upload after the first deploy.

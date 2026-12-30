@@ -29,5 +29,9 @@ Thumbs.db
 # Cloud Run settings with secrets (see README "Deploy Online")
 cloudrun.env.yaml
 
+# Firebase CLI cache and logs
+.firebase/
+firebase-debug.log
+
 # Doc PDF exports (regenerate with scripts/export_docs_pdf.py)
 docs/*.pdf

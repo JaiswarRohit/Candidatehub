@@ -14,3 +14,8 @@ uploads/
 sample_resumes/
 tests/
 docs/
+firebase.json
+firebase-public
+.firebaserc
+.firebase
+firebase-debug.log

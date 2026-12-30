@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>{% block title %}CandidateHub{% endblock %}</title>
   <link rel="stylesheet" href="/static/css/app.css" />
+  <script src="/static/js/theme.js"></script>
 </head>
 <body class="page-{{ active_page or 'none' }}{% if request.cookies.get('ch_sidebar') == 'collapsed' %} sidebar-collapsed{% endif %}">
   <div class="shell">
@@ -106,7 +107,6 @@
     </div>
   </div>
 
-  <script src="/static/js/theme.js"></script>
   <script src="/static/js/api.js"></script>
   {% block scripts %}{% endblock %}
 </body>

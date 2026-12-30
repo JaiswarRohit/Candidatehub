@@ -266,28 +266,31 @@ def test_token_without_jti_is_rejected(auth_client):
     assert auth_client.get("/api/auth/me", headers={"Authorization": f"Bearer {old_style}"}).status_code == 401
 
 
-def test_behind_proxy_lockout_uses_proxy_appended_ip_not_spoofed_one(client, monkeypatch):
+def test_proxy_hops_lockout_uses_ip_the_proxy_wrote_not_a_spoofed_one(client, monkeypatch):
     from app.config import get_settings
 
-    monkeypatch.setenv("BEHIND_PROXY", "true")
+    # Firebase Hosting -> Cloud Run: "<visitor-supplied...>, <visitor (written by Hosting)>, <Firebase edge>"
+    monkeypatch.setenv("TRUSTED_PROXY_HOPS", "2")
     get_settings.cache_clear()
-    for i in range(20):  # attacker rotates a fake first entry; the proxy-appended last entry stays the same
-        r = client.post(
+    try:
+        for i in range(20):  # attacker rotates a fake first entry; the proxy-written entries stay the same
+            r = client.post(
+                "/api/auth/login",
+                json={"email": f"user{i}@example.test", "password": "guess-123"},
+                headers={"X-Forwarded-For": f"10.0.0.{i}, 203.0.113.7, 35.0.0.{i}"},
+            )
+            assert r.status_code == 401
+        blocked = client.post(
             "/api/auth/login",
-            json={"email": f"user{i}@example.test", "password": "guess-123"},
-            headers={"X-Forwarded-For": f"10.0.0.{i}, 203.0.113.7"},
+            json={"email": "other@example.test", "password": "guess-123"},
+            headers={"X-Forwarded-For": "10.9.9.9, 203.0.113.7, 35.0.0.99"},
         )
-        assert r.status_code == 401
-    blocked = client.post(
-        "/api/auth/login",
-        json={"email": "other@example.test", "password": "guess-123"},
-        headers={"X-Forwarded-For": "10.9.9.9, 203.0.113.7"},
-    )
-    assert blocked.status_code == 429
-    other_visitor = client.post(
-        "/api/auth/login",
-        json={"email": "other@example.test", "password": "guess-123"},
-        headers={"X-Forwarded-For": "198.51.100.4"},
-    )
-    assert other_visitor.status_code == 401
-    get_settings.cache_clear()
+        assert blocked.status_code == 429
+        other_visitor = client.post(  # same Firebase edge, different visitor: not blocked
+            "/api/auth/login",
+            json={"email": "other@example.test", "password": "guess-123"},
+            headers={"X-Forwarded-For": "198.51.100.4, 35.0.0.99"},
+        )
+        assert other_visitor.status_code == 401
+    finally:
+        get_settings.cache_clear()
