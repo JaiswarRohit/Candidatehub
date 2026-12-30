@@ -40,6 +40,13 @@ class Settings:
     groq_model: str
     ollama_base_url: str
     ollama_model: str
+    google_client_id: str = ""
+    google_client_secret: str = ""
+    google_allowed_emails: frozenset[str] = frozenset()
+
+    @property
+    def is_google_sso_enabled(self) -> bool:
+        return bool(self.google_client_id and self.google_client_secret)
 
     @property
     def max_upload_bytes(self) -> int:
@@ -91,4 +98,9 @@ def get_settings() -> Settings:
         groq_model=os.getenv("GROQ_MODEL", "openai/gpt-oss-120b").strip(),
         ollama_base_url=os.getenv("OLLAMA_BASE_URL", "http://localhost:11434").strip(),
         ollama_model=os.getenv("OLLAMA_MODEL", "llama3.1").strip(),
+        google_client_id=os.getenv("GOOGLE_CLIENT_ID", "").strip(),
+        google_client_secret=os.getenv("GOOGLE_CLIENT_SECRET", "").strip(),
+        google_allowed_emails=frozenset(
+            e.strip().lower() for e in os.getenv("GOOGLE_ALLOWED_EMAILS", "").split(",") if e.strip()
+        ),
     )

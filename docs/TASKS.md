@@ -84,3 +84,14 @@ This document tracks the build of **CandidateHub** step by step. Each step is co
   - `scripts/seed_demo.py` — Seeds demo HR account, 3 synthetic jobs, and 5 realistic synthetic PDF resumes
   - `README.md` — Prerequisites, setup, `.env`, DB schema, architecture, AI tools used, limitations, and verification results
 - **Verification:** Full `pytest` run passes, live server workflow verified end-to-end.
+
+---
+
+## Step 8 — Optional Google Sign-In (SSO) for HR [DONE]
+**Goal:** Let authorized HR reviewers sign in with Google while password login keeps working without any Google setup.
+
+- [x] `app/config.py` — `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_ALLOWED_EMAILS` (comma-separated, case-insensitive), `is_google_sso_enabled`
+- [x] `app/routers/google_auth_routes.py` — `GET /api/auth/google/login` (state + PKCE S256, signed 5-minute flow cookie) and `GET /api/auth/google/callback` (checks state, `iss`, `aud`, `exp`, `email_verified`; signs in existing HR users or creates allowlisted ones; unknown accounts redirect to `/login?error=not_authorized`)
+- [x] `.env.example` — Empty Google keys (real emails stay in `.env` only)
+- [x] `tests/test_google_sso.py` — Hidden when unconfigured, PKCE, allowlist, existing users, rejected claims, forged state, cancel
+- **Step 7 UI note:** Show "Sign in with Google" on `/login` only when `is_google_sso_enabled`, and show a message for each `?error=` value (`not_authorized`, `google_state`, `google_invalid`, `google_cancelled`, `google_failed`, `google_unavailable`).

@@ -16,6 +16,7 @@ from app.config import get_settings
 from app.database import check_db_health, engine as default_engine, get_db, init_db
 from app.routers.auth_routes import router as auth_router
 from app.routers.candidate_routes import router as candidate_router
+from app.routers.google_auth_routes import router as google_auth_router
 from app.routers.job_routes import router as job_router
 
 logging.basicConfig(
@@ -121,6 +122,7 @@ def create_app(db_engine: Engine | None = None) -> FastAPI:
         return JSONResponse(status_code=200 if healthy else 503, content=payload)
 
     application.include_router(auth_router)
+    application.include_router(google_auth_router)
     application.include_router(job_router)
     application.include_router(candidate_router)
 

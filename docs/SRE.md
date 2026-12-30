@@ -60,6 +60,7 @@ CandidateHub integrates an external LLM API (`Gemini`) and processes untrusted P
 - **Sessions:** Signed HS256 JWT (`exp` and `sub` required) stored in an `HttpOnly`, `SameSite=Lax` cookie (`Secure` flag enabled automatically when running in production HTTPS).
 - **Startup secret check:** Warn loudly in logs if `APP_SECRET_KEY` is still the placeholder default from `.env.example`, and fail fast with `RuntimeError` in `APP_ENV=production`.
 - **API Docs Exposure:** `/docs`, `/redoc`, and `/openapi.json` are enabled in `development` for debugging and automatically disabled (`404`) when `APP_ENV=production`.
+- **Google Sign-In (optional):** Enabled only when `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` are set. Google proves identity, not authorization: only existing HR users or emails in `GOOGLE_ALLOWED_EMAILS` get a session, and unknown Google accounts are never auto-created. The flow uses a random `state` plus PKCE in a signed 5-minute `HttpOnly` cookie, and requires `email_verified`, the Google issuer, our client ID as audience, and an unexpired token. The ID token signature is not re-verified because it is received directly from Google's token endpoint over TLS, authenticated with the client secret (allowed by Google's OpenID Connect docs).
 - **v1 Auth Limitation:** Single-process v1 does not enforce per-IP login attempt rate limiting inside FastAPI; deploy behind a reverse proxy rate limiter for internet-facing use.
 
 ---
