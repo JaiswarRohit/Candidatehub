@@ -1,0 +1,748 @@
+"""Candidate resume upload, search/filter, human review/correction, override, and PDF streaming APIs."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile, status
+from fastapi.responses import FileResponse
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session, joinedload
+
+from app.auth import get_current_user
+from app.config import get_settings
+from app.database import get_db
+from app.models import APPLICATION_STATUSES, AuditLog, Candidate, Evaluation, Job, User
+from app.routers.job_routes import job_to_response
+from app.schemas import (
+    AuditLogResponse,
+    CandidateDetailResponse,
+    CandidateSummaryResponse,
+    CandidateUpdateRequest,
+    DashboardStatsResponse,
+    EvaluationResponse,
+    EvaluationUpdateRequest,
+    MAX_SKILL_LENGTH,
+    MAX_SKILLS_PER_LIST,
+    clean_links,
+)
+from app.services.llm import LLMServiceError, analyze_resume
+from app.services.matching import (
+    assess_experience_fit,
+    calculate_skill_coverage,
+    detect_likely_duplicates,
+    normalize_whitespace,
+    reconcile_skill_matches,
+    verify_evidence_quote,
+)
+from app.services.pdf_parser import (
+    PDFValidationError,
+    compute_file_sha256,
+    compute_text_sha256,
+    delete_stored_pdf,
+    extract_text_from_pdf,
+    resolve_stored_pdf,
+    save_pdf_safely,
+    validate_pdf_upload,
+)
+
+router = APIRouter(prefix="/api/candidates", tags=["candidates"])
+
+
+def _sanitize_extracted_skills(raw_skills: list[str]) -> list[str]:
+    """Clean LLM-extracted skill tags safely without failing on long noisy tokens."""
+    cleaned: list[str] = []
+    seen: set[str] = set()
+    for raw in raw_skills:
+        item = " ".join(str(raw).split())
+        if not item:
+            continue
+        if len(item) > MAX_SKILL_LENGTH:
+            item = item[:MAX_SKILL_LENGTH].rstrip()
+        key = item.lower()
+        if key not in seen:
+            seen.add(key)
+            cleaned.append(item)
+        if len(cleaned) >= MAX_SKILLS_PER_LIST:
+            break
+    return cleaned
+
+
+def _candidate_to_summary(candidate: Candidate) -> CandidateSummaryResponse:
+    ev = candidate.evaluation
+    breakdown = ev.coverage_breakdown_json if ev else {}
+    return CandidateSummaryResponse(
+        id=candidate.id,
+        job_id=candidate.job_id,
+        job_title=candidate.job.title if candidate.job else f"Job #{candidate.job_id}",
+        full_name=candidate.full_name,
+        email=candidate.email,
+        phone=candidate.phone,
+        location=candidate.location,
+        total_experience_years=candidate.total_experience_years,
+        extracted_skills=list(candidate.extracted_skills_json),
+        original_filename=candidate.original_filename,
+        application_status=candidate.application_status,
+        human_corrected=candidate.human_corrected,
+        duplicate_count=len(candidate.duplicate_warnings_json),
+        skill_coverage_pct=ev.skill_coverage_pct if ev else 0.0,
+        required_matched=int(breakdown.get("required_matched", 0)),
+        required_total=int(breakdown.get("required_total", 0)),
+        human_reviewed=ev.human_reviewed if ev else False,
+        created_at=candidate.created_at,
+        updated_at=candidate.updated_at,
+    )
+
+
+def _evaluation_to_response(ev: Evaluation) -> EvaluationResponse:
+    return EvaluationResponse(
+        id=ev.id,
+        candidate_id=ev.candidate_id,
+        job_id=ev.job_id,
+        skill_matches=list(ev.skill_matches_json),
+        skill_coverage_pct=ev.skill_coverage_pct,
+        coverage_breakdown=dict(ev.coverage_breakdown_json),
+        experience_fit=ev.experience_fit,
+        summary=ev.summary,
+        strengths=list(ev.strengths_json),
+        gaps=list(ev.gaps_json),
+        interview_questions=list(ev.interview_questions_json),
+        evaluation_source=ev.evaluation_source,
+        model_name=ev.model_name,
+        human_reviewed=ev.human_reviewed,
+        created_at=ev.created_at,
+        updated_at=ev.updated_at,
+    )
+
+
+def _build_candidate_detail(db: Session, candidate: Candidate) -> CandidateDetailResponse:
+    job_count = db.scalar(select(func.count(Candidate.id)).where(Candidate.job_id == candidate.job_id)) or 0
+    audit_rows = db.execute(
+        select(AuditLog, User.full_name)
+        .join(User, AuditLog.user_id == User.id)
+        .where(AuditLog.entity_type == "candidate", AuditLog.entity_id == candidate.id)
+        .order_by(AuditLog.created_at.desc(), AuditLog.id.desc())
+    ).all()
+
+    return CandidateDetailResponse(
+        id=candidate.id,
+        job_id=candidate.job_id,
+        job=job_to_response(candidate.job, candidate_count=job_count),
+        full_name=candidate.full_name,
+        email=candidate.email,
+        phone=candidate.phone,
+        location=candidate.location,
+        links=list(candidate.links_json),
+        total_experience_years=candidate.total_experience_years,
+        experience_entries=list(candidate.experience_entries_json),
+        education=list(candidate.education_json),
+        extracted_skills=list(candidate.extracted_skills_json),
+        raw_resume_text=candidate.raw_resume_text,
+        original_filename=candidate.original_filename,
+        application_status=candidate.application_status,
+        hr_notes=candidate.hr_notes,
+        human_corrected=candidate.human_corrected,
+        duplicate_warnings=list(candidate.duplicate_warnings_json),
+        evaluation=_evaluation_to_response(candidate.evaluation) if candidate.evaluation else None,
+        audit_logs=[
+            AuditLogResponse(
+                id=log.id,
+                user_id=log.user_id,
+                user_name=user_name,
+                entity_type=log.entity_type,
+                entity_id=log.entity_id,
+                action=log.action,
+                details=log.details,
+                created_at=log.created_at,
+            )
+            for log, user_name in audit_rows
+        ],
+        created_at=candidate.created_at,
+        updated_at=candidate.updated_at,
+    )
+
+
+def _get_candidate_or_404(db: Session, candidate_id: int) -> Candidate:
+    candidate = db.scalar(
+        select(Candidate)
+        .options(joinedload(Candidate.job), joinedload(Candidate.evaluation))
+        .where(Candidate.id == candidate_id)
+    )
+    if candidate is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Candidate not found.")
+    return candidate
+
+
+def _record_candidate_audit(
+    db: Session, user_id: int, candidate_id: int, action: str, details: str
+) -> None:
+    db.add(
+        AuditLog(
+            user_id=user_id,
+            entity_type="candidate",
+            entity_id=candidate_id,
+            action=action,
+            details=details,
+        )
+    )
+
+
+@router.get("/stats", response_model=DashboardStatsResponse)
+def get_dashboard_stats(
+    db: Session = Depends(get_db),
+    _current_user: User = Depends(get_current_user),
+):
+    """Return aggregate HR dashboard counters and the 5 most recently uploaded candidates."""
+    open_jobs = db.scalar(select(func.count(Job.id)).where(Job.status == "open")) or 0
+    closed_jobs = db.scalar(select(func.count(Job.id)).where(Job.status == "closed")) or 0
+
+    # Counts run in SQL so the dashboard never loads every resume's full text.
+    status_counts = {st: 0 for st in APPLICATION_STATUSES}
+    for app_status, count in db.execute(
+        select(Candidate.application_status, func.count(Candidate.id)).group_by(Candidate.application_status)
+    ).all():
+        status_counts[app_status] = count
+    dup_count = db.scalar(
+        select(func.count(Candidate.id)).where(func.json_array_length(Candidate.duplicate_warnings_json) > 0)
+    ) or 0
+    reviewed_count = db.scalar(select(func.count(Evaluation.id)).where(Evaluation.human_reviewed.is_(True))) or 0
+    recent = db.scalars(
+        select(Candidate)
+        .options(joinedload(Candidate.job), joinedload(Candidate.evaluation))
+        .order_by(Candidate.created_at.desc(), Candidate.id.desc())
+        .limit(5)
+    ).all()
+
+    return DashboardStatsResponse(
+        open_jobs_count=open_jobs,
+        closed_jobs_count=closed_jobs,
+        total_candidates=sum(status_counts.values()),
+        status_counts=status_counts,
+        candidates_with_duplicates=dup_count,
+        human_reviewed_count=reviewed_count,
+        recent_candidates=[_candidate_to_summary(c) for c in recent],
+    )
+
+
+@router.post("/upload", response_model=CandidateDetailResponse, status_code=status.HTTP_201_CREATED)
+def upload_resume(
+    job_id: int = Form(...),
+    file: UploadFile = File(...),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Upload a PDF resume, validate guardrails, extract via Gemini, verify evidence, and save."""
+    settings = get_settings()
+    job = db.get(Job, job_id)
+    if job is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Job opening not found.")
+    if job.status != "open":
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Cannot upload resumes to a closed job opening.",
+        )
+
+    # Read bounded bytes (+1) so oversized files trigger 413 without buffering gigabytes into memory.
+    content = file.file.read(settings.max_upload_bytes + 1)
+    try:
+        safe_filename = validate_pdf_upload(file.filename, content, settings.max_upload_bytes)
+        raw_text = extract_text_from_pdf(content)
+    except PDFValidationError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.detail)
+
+    file_sha = compute_file_sha256(content)
+    text_sha = compute_text_sha256(raw_text)
+    stored_filename = save_pdf_safely(content, settings.upload_dir)
+
+    try:
+        parsed, provider, model_name = analyze_resume(
+            resume_text=raw_text,
+            job_title=job.title,
+            min_experience_years=job.min_experience_years,
+            required_skills=list(job.required_skills_json),
+            preferred_skills=list(job.preferred_skills_json),
+            job_description=job.description,
+            settings=settings,
+        )
+    except LLMServiceError as exc:
+        delete_stored_pdf(settings.upload_dir, stored_filename)
+        raise HTTPException(status_code=exc.status_code, detail=exc.detail)
+    except Exception:
+        delete_stored_pdf(settings.upload_dir, stored_filename)
+        raise
+
+    reconciled_matches = reconcile_skill_matches(
+        llm_matches=[item.model_dump() for item in parsed.skill_matches],
+        required_skills=list(job.required_skills_json),
+        preferred_skills=list(job.preferred_skills_json),
+        raw_resume_text=raw_text,
+    )
+    coverage_pct, breakdown = calculate_skill_coverage(
+        reconciled_matches,
+        required_weight=job.required_weight,
+        preferred_weight=job.preferred_weight,
+    )
+    experience_fit = assess_experience_fit(parsed.total_experience_years, job.min_experience_years)
+
+    duplicate_warnings = detect_likely_duplicates(
+        db=db,
+        job_id=job.id,
+        file_sha256=file_sha,
+        text_sha256=text_sha,
+        email=parsed.email,
+        phone=parsed.phone,
+        full_name=parsed.full_name,
+    )
+
+    candidate = Candidate(
+        job_id=job.id,
+        full_name=parsed.full_name.strip() if parsed.full_name else None,
+        email=parsed.email.strip().lower() if parsed.email else None,
+        phone=parsed.phone.strip() if parsed.phone else None,
+        location=parsed.location.strip() if parsed.location else None,
+        links_json=clean_links(parsed.links),
+        total_experience_years=parsed.total_experience_years,
+        experience_entries_json=[entry.model_dump() for entry in parsed.experience_entries],
+        education_json=[edu.model_dump() for edu in parsed.education],
+        extracted_skills_json=_sanitize_extracted_skills(parsed.extracted_skills),
+        raw_resume_text=raw_text,
+        original_filename=safe_filename,
+        stored_pdf_path=stored_filename,
+        file_sha256=file_sha,
+        text_sha256=text_sha,
+        application_status="New",
+        duplicate_warnings_json=duplicate_warnings,
+        uploaded_by=current_user.id,
+    )
+
+    try:
+        db.add(candidate)
+        db.flush()
+
+        # Warn on both sides, so HR opening the earlier candidate also sees the new copy.
+        for warning in duplicate_warnings:
+            other = db.get(Candidate, warning["candidate_id"])
+            if other is not None and all(w.get("candidate_id") != candidate.id for w in other.duplicate_warnings_json):
+                other.duplicate_warnings_json.append(
+                    {
+                        "candidate_id": candidate.id,
+                        "candidate_name": candidate.full_name or candidate.original_filename,
+                        "job_id": job.id,
+                        "job_title": job.title,
+                        "reasons": list(warning["reasons"]),
+                    }
+                )
+
+        evaluation = Evaluation(
+            candidate_id=candidate.id,
+            job_id=job.id,
+            skill_matches_json=reconciled_matches,
+            skill_coverage_pct=coverage_pct,
+            coverage_breakdown_json=breakdown,
+            experience_fit=experience_fit,
+            summary=parsed.summary.strip(),
+            strengths_json=[
+                {
+                    "point": s.point,
+                    "evidence_quote": s.evidence_quote,
+                    "evidence_verified": verify_evidence_quote(s.evidence_quote, raw_text),
+                }
+                for s in parsed.strengths
+            ],
+            gaps_json=[g.model_dump() for g in parsed.gaps],
+            interview_questions_json=[q.model_dump() for q in parsed.interview_questions],
+            evaluation_source=provider,
+            model_name=model_name,
+            human_reviewed=False,
+        )
+        db.add(evaluation)
+        _record_candidate_audit(
+            db,
+            current_user.id,
+            candidate.id,
+            "created",
+            f"Uploaded '{safe_filename}' for job '{job.title}' via {provider}",
+        )
+        db.commit()
+    except Exception:
+        db.rollback()
+        delete_stored_pdf(settings.upload_dir, stored_filename)
+        raise
+
+    loaded = _get_candidate_or_404(db, candidate.id)
+    return _build_candidate_detail(db, loaded)
+
+
+@router.get("", response_model=list[CandidateSummaryResponse])
+def list_candidates(
+    job_id: int | None = Query(default=None),
+    status_filter: str | None = Query(default=None, alias="status"),
+    skill: str | None = Query(default=None),
+    q: str | None = Query(default=None),
+    duplicates_only: bool = Query(default=False),
+    db: Session = Depends(get_db),
+    _current_user: User = Depends(get_current_user),
+):
+    """Search and filter candidates chronologically (never ranked as automated hiring decisions)."""
+    stmt = (
+        select(Candidate)
+        .options(joinedload(Candidate.job), joinedload(Candidate.evaluation))
+        .order_by(Candidate.created_at.desc(), Candidate.id.desc())
+    )
+
+    if job_id is not None:
+        stmt = stmt.where(Candidate.job_id == job_id)
+
+    if status_filter:
+        cleaned_status = status_filter.strip()
+        if cleaned_status not in APPLICATION_STATUSES:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail=f"Invalid application status '{status_filter}'.",
+            )
+        stmt = stmt.where(Candidate.application_status == cleaned_status)
+
+    # shortcut: skill/q/duplicate filters run in Python over all rows of the job/status;
+    # move them to SQL (LIKE / json_each) if one job passes ~2k candidates.
+    candidates = list(db.scalars(stmt).all())
+
+    if duplicates_only:
+        candidates = [c for c in candidates if c.duplicate_warnings_json]
+
+    if skill and skill.strip():
+        skill_needle = skill.strip().lower()
+        filtered: list[Candidate] = []
+        for cand in candidates:
+            in_extracted = any(skill_needle in s.lower() for s in cand.extracted_skills_json)
+            in_matched = bool(
+                cand.evaluation
+                and any(
+                    skill_needle in item.get("skill", "").lower()
+                    and item.get("status") in {"matched", "overridden_matched"}
+                    for item in cand.evaluation.skill_matches_json
+                )
+            )
+            if in_extracted or in_matched:
+                filtered.append(cand)
+        candidates = filtered
+
+    if q and q.strip():
+        needle = q.strip().lower()
+        candidates = [
+            c
+            for c in candidates
+            if needle in (c.full_name or "").lower()
+            or needle in (c.email or "").lower()
+            or needle in (c.location or "").lower()
+            or needle in c.original_filename.lower()
+            or needle in c.raw_resume_text.lower()
+            or needle in c.hr_notes.lower()
+            or any(needle in s.lower() for s in c.extracted_skills_json)
+        ]
+
+    return [_candidate_to_summary(c) for c in candidates]
+
+
+@router.get("/{candidate_id}", response_model=CandidateDetailResponse)
+def get_candidate(
+    candidate_id: int,
+    db: Session = Depends(get_db),
+    _current_user: User = Depends(get_current_user),
+):
+    """Fetch complete candidate profile, evaluation, raw text, and audit history."""
+    candidate = _get_candidate_or_404(db, candidate_id)
+    return _build_candidate_detail(db, candidate)
+
+
+@router.patch("/{candidate_id}", response_model=CandidateDetailResponse)
+def update_candidate(
+    candidate_id: int,
+    payload: CandidateUpdateRequest,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Allow HR users to correct extracted candidate fields, update status, and save notes."""
+    candidate = _get_candidate_or_404(db, candidate_id)
+    changed_extracted: list[str] = []
+    other_changes: list[str] = []
+
+    if payload.full_name is not None:
+        cleaned_name = " ".join(payload.full_name.split()) or None
+        if candidate.full_name != cleaned_name:
+            candidate.full_name = cleaned_name
+            changed_extracted.append("full_name")
+
+    if payload.email is not None:
+        cleaned_email = payload.email.strip().lower() or None
+        if candidate.email != cleaned_email:
+            candidate.email = cleaned_email
+            changed_extracted.append("email")
+
+    if payload.phone is not None:
+        cleaned_phone = payload.phone.strip() or None
+        if candidate.phone != cleaned_phone:
+            candidate.phone = cleaned_phone
+            changed_extracted.append("phone")
+
+    if payload.location is not None:
+        cleaned_loc = " ".join(payload.location.split()) or None
+        if candidate.location != cleaned_loc:
+            candidate.location = cleaned_loc
+            changed_extracted.append("location")
+
+    if payload.links is not None and list(candidate.links_json) != payload.links:
+        candidate.links_json = list(payload.links)
+        changed_extracted.append("links")
+
+    if payload.clear_total_experience:
+        if candidate.total_experience_years is not None:
+            candidate.total_experience_years = None
+            changed_extracted.append("total_experience_years")
+    elif payload.total_experience_years is not None:
+        if candidate.total_experience_years != payload.total_experience_years:
+            candidate.total_experience_years = payload.total_experience_years
+            changed_extracted.append("total_experience_years")
+
+    if payload.extracted_skills is not None and list(candidate.extracted_skills_json) != payload.extracted_skills:
+        candidate.extracted_skills_json = list(payload.extracted_skills)
+        changed_extracted.append("extracted_skills")
+
+    if payload.experience_entries is not None and list(candidate.experience_entries_json) != payload.experience_entries:
+        candidate.experience_entries_json = list(payload.experience_entries)
+        changed_extracted.append("experience_entries")
+
+    if payload.education is not None and list(candidate.education_json) != payload.education:
+        candidate.education_json = list(payload.education)
+        changed_extracted.append("education")
+
+    if changed_extracted:
+        candidate.human_corrected = True
+        if "total_experience_years" in changed_extracted and candidate.evaluation is not None:
+            candidate.evaluation.experience_fit = assess_experience_fit(
+                candidate.total_experience_years, candidate.job.min_experience_years
+            )
+
+    if payload.dismiss_duplicate_warnings:
+        candidate.duplicate_warnings_json = []
+        other_changes.append("dismissed_duplicate_warnings")
+    elif any(f in changed_extracted for f in ("full_name", "email", "phone")):
+        candidate.duplicate_warnings_json = detect_likely_duplicates(
+            db=db,
+            job_id=candidate.job_id,
+            file_sha256=candidate.file_sha256,
+            text_sha256=candidate.text_sha256,
+            email=candidate.email,
+            phone=candidate.phone,
+            full_name=candidate.full_name,
+            exclude_candidate_id=candidate.id,
+        )
+
+    if payload.application_status is not None and candidate.application_status != payload.application_status:
+        prev_status = candidate.application_status
+        candidate.application_status = payload.application_status
+        _record_candidate_audit(
+            db,
+            current_user.id,
+            candidate.id,
+            "changed_status",
+            f"Status changed from '{prev_status}' to '{payload.application_status}'",
+        )
+
+    if payload.hr_notes is not None and candidate.hr_notes != payload.hr_notes.strip():
+        candidate.hr_notes = payload.hr_notes.strip()
+        other_changes.append("hr_notes")
+
+    all_field_changes = changed_extracted + other_changes
+    if all_field_changes:
+        _record_candidate_audit(
+            db,
+            current_user.id,
+            candidate.id,
+            "updated_fields",
+            f"Updated candidate fields: {', '.join(all_field_changes)}",
+        )
+
+    db.commit()
+    refreshed = _get_candidate_or_404(db, candidate.id)
+    return _build_candidate_detail(db, refreshed)
+
+
+@router.patch("/{candidate_id}/evaluation", response_model=CandidateDetailResponse)
+def override_evaluation(
+    candidate_id: int,
+    payload: EvaluationUpdateRequest,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Allow HR users to override skill match results, edit summary, and recalculate coverage %."""
+    candidate = _get_candidate_or_404(db, candidate_id)
+    ev = candidate.evaluation
+    if ev is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Candidate does not have an evaluation yet.",
+        )
+
+    current_matches = [dict(item) for item in ev.skill_matches_json]
+    by_key = {normalize_whitespace(item["skill"]): idx for idx, item in enumerate(current_matches)}
+    override_notes: list[str] = []
+
+    for override in payload.skill_overrides:
+        key = normalize_whitespace(override.skill)
+        if key not in by_key:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail=f"Skill '{override.skill}' is not part of this job's requirements.",
+            )
+        idx = by_key[key]
+        existing_item = current_matches[idx]
+        normalized_status = (
+            "overridden_matched"
+            if override.status in {"matched", "overridden_matched"}
+            else "overridden_missing"
+        )
+        quote = (
+            override.evidence_quote.strip()
+            if override.evidence_quote is not None
+            else existing_item.get("evidence_quote", "")
+        )
+        if normalized_status == "overridden_missing" and override.evidence_quote is None:
+            quote = ""
+
+        current_matches[idx] = {
+            "skill": existing_item["skill"],
+            "category": existing_item["category"],
+            "status": normalized_status,
+            "evidence_quote": quote,
+            "evidence_verified": verify_evidence_quote(quote, candidate.raw_resume_text)
+            if quote
+            else False,
+            "source": "human_verified",
+            "reviewer_note": override.reviewer_note.strip(),
+        }
+        override_notes.append(f"{existing_item['skill']} -> {normalized_status}")
+
+    coverage_pct, breakdown = calculate_skill_coverage(
+        current_matches,
+        required_weight=candidate.job.required_weight,
+        preferred_weight=candidate.job.preferred_weight,
+    )
+    ev.skill_matches_json = current_matches
+    ev.skill_coverage_pct = coverage_pct
+    ev.coverage_breakdown_json = breakdown
+
+    if payload.summary is not None:
+        ev.summary = payload.summary.strip()
+        override_notes.append("summary edited")
+
+    ev.human_reviewed = payload.mark_human_reviewed
+
+    detail_msg = ", ".join(override_notes) if override_notes else "Marked evaluation human-reviewed"
+    _record_candidate_audit(db, current_user.id, candidate.id, "overrode_skills", detail_msg)
+
+    db.commit()
+    refreshed = _get_candidate_or_404(db, candidate.id)
+    return _build_candidate_detail(db, refreshed)
+
+
+@router.post("/{candidate_id}/re-evaluate", response_model=CandidateDetailResponse)
+def re_evaluate_candidate(
+    candidate_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Run a fresh Gemini evaluation on stored resume text while preserving human overrides."""
+    settings = get_settings()
+    candidate = _get_candidate_or_404(db, candidate_id)
+    job = candidate.job
+
+    try:
+        parsed, provider, model_name = analyze_resume(
+            resume_text=candidate.raw_resume_text,
+            job_title=job.title,
+            min_experience_years=job.min_experience_years,
+            required_skills=list(job.required_skills_json),
+            preferred_skills=list(job.preferred_skills_json),
+            job_description=job.description,
+            settings=settings,
+        )
+    except LLMServiceError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.detail)
+
+    prior_matches = list(candidate.evaluation.skill_matches_json) if candidate.evaluation else []
+    reconciled = reconcile_skill_matches(
+        llm_matches=[item.model_dump() for item in parsed.skill_matches],
+        required_skills=list(job.required_skills_json),
+        preferred_skills=list(job.preferred_skills_json),
+        raw_resume_text=candidate.raw_resume_text,
+        existing_matches=prior_matches,
+    )
+    coverage_pct, breakdown = calculate_skill_coverage(
+        reconciled,
+        required_weight=job.required_weight,
+        preferred_weight=job.preferred_weight,
+    )
+    experience_fit = assess_experience_fit(candidate.total_experience_years, job.min_experience_years)
+
+    if candidate.evaluation is None:
+        ev = Evaluation(candidate_id=candidate.id, job_id=job.id)
+        db.add(ev)
+    else:
+        ev = candidate.evaluation
+
+    ev.skill_matches_json = reconciled
+    ev.skill_coverage_pct = coverage_pct
+    ev.coverage_breakdown_json = breakdown
+    ev.experience_fit = experience_fit
+    ev.summary = parsed.summary.strip()
+    ev.strengths_json = [
+        {
+            "point": s.point,
+            "evidence_quote": s.evidence_quote,
+            "evidence_verified": verify_evidence_quote(s.evidence_quote, candidate.raw_resume_text),
+        }
+        for s in parsed.strengths
+    ]
+    ev.gaps_json = [g.model_dump() for g in parsed.gaps]
+    ev.interview_questions_json = [q.model_dump() for q in parsed.interview_questions]
+    ev.evaluation_source = provider
+    ev.model_name = model_name
+
+    _record_candidate_audit(
+        db,
+        current_user.id,
+        candidate.id,
+        "re_evaluated",
+        f"Re-evaluated candidate via {provider} ({model_name}); preserved human overrides",
+    )
+    db.commit()
+
+    refreshed = _get_candidate_or_404(db, candidate.id)
+    return _build_candidate_detail(db, refreshed)
+
+
+@router.get("/{candidate_id}/pdf")
+def download_candidate_pdf(
+    candidate_id: int,
+    db: Session = Depends(get_db),
+    _current_user: User = Depends(get_current_user),
+):
+    """Stream the original uploaded PDF only to authenticated HR users."""
+    settings = get_settings()
+    candidate = _get_candidate_or_404(db, candidate_id)
+
+    try:
+        pdf_path = resolve_stored_pdf(settings.upload_dir, candidate.stored_pdf_path)
+    except PDFValidationError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.detail)
+
+    if not pdf_path.exists():
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Original PDF file not found.")
+
+    safe_download_name = Path(candidate.original_filename).name.replace('"', "").replace("\r", "").replace("\n", "")
+    return FileResponse(
+        path=pdf_path,
+        media_type="application/pdf",
+        filename=safe_download_name or "resume.pdf",
+        content_disposition_type="inline",
+    )

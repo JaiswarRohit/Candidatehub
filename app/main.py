@@ -15,6 +15,7 @@ from sqlalchemy.orm import Session
 from app.config import get_settings
 from app.database import check_db_health, engine as default_engine, get_db, init_db
 from app.routers.auth_routes import router as auth_router
+from app.routers.candidate_routes import router as candidate_router
 from app.routers.job_routes import router as job_router
 
 logging.basicConfig(
@@ -72,6 +73,22 @@ def create_app(db_engine: Engine | None = None) -> FastAPI:
     )
 
     @application.middleware("http")
+    async def reject_oversized_uploads(request: Request, call_next):
+        """Starlette spools the whole multipart body to disk before the route runs; refuse big ones up front."""
+        # shortcut: trusts Content-Length; a chunked body without it is still capped by the route's bounded read.
+        length = request.headers.get("content-length", "")
+        if (
+            request.url.path == "/api/candidates/upload"
+            and length.isdigit()
+            and int(length) > settings.max_upload_bytes + 64 * 1024  # room for multipart headers
+        ):
+            return JSONResponse(
+                status_code=413,
+                content={"detail": f"PDF exceeds maximum allowed size of {settings.max_upload_mb} MB."},
+            )
+        return await call_next(request)
+
+    @application.middleware("http")
     async def log_requests(request: Request, call_next):
         """Log request method, path, status, and latency without leaking headers or bodies."""
         start = time.perf_counter()
@@ -105,6 +122,7 @@ def create_app(db_engine: Engine | None = None) -> FastAPI:
 
     application.include_router(auth_router)
     application.include_router(job_router)
+    application.include_router(candidate_router)
 
     return application
 

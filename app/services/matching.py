@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import unicodedata
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -13,9 +14,14 @@ MATCHED_STATUSES = {"matched", "overridden_matched"}
 MISSING_STATUSES = {"missing", "overridden_missing"}
 
 
+_TYPOGRAPHIC = str.maketrans({"‘": "'", "’": "'", "“": '"', "”": '"', "–": "-", "—": "-"})
+_LINE_WRAP_HYPHEN = re.compile(r"-[ \t]*\r?\n\s*")
+
+
 def normalize_whitespace(text: str) -> str:
-    """Collapse whitespace and lowercase text for resilient substring checking."""
-    return " ".join(text.split()).lower()
+    """Fold PDF typography (ligatures, curly quotes, dashes), collapse whitespace, lowercase."""
+    folded = unicodedata.normalize("NFKC", text).translate(_TYPOGRAPHIC)
+    return " ".join(folded.split()).lower()
 
 
 def verify_evidence_quote(evidence_quote: str, raw_resume_text: str) -> bool:
@@ -23,8 +29,11 @@ def verify_evidence_quote(evidence_quote: str, raw_resume_text: str) -> bool:
     norm_quote = normalize_whitespace(evidence_quote)
     if len(norm_quote) < 2:
         return False
-    norm_resume = normalize_whitespace(raw_resume_text)
-    return norm_quote in norm_resume
+    # A "-" at a line end is either a word split by wrapping ("micro-\nservices") or a real
+    # hyphen ("state-of-\nthe-art"); accept the quote if it matches either reading.
+    joined = normalize_whitespace(_LINE_WRAP_HYPHEN.sub("", raw_resume_text))
+    hyphenated = normalize_whitespace(_LINE_WRAP_HYPHEN.sub("-", raw_resume_text))
+    return norm_quote in joined or norm_quote in hyphenated
 
 
 def reconcile_skill_matches(

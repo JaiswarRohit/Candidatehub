@@ -64,14 +64,13 @@ This document tracks the build of **CandidateHub** step by step. Each step is co
 
 ---
 
-## Step 6 — Candidate APIs & Human Review Endpoints
+## Step 6 — Candidate APIs & Human Review Endpoints [DONE]
 **Goal:** Expose candidate upload, search/filter, human field correction, skill match override, status workflow, interview question regeneration, and protected PDF streaming.
 
-- **Files to create:**
-  - `app/schemas.py` — Candidate & evaluation update/override schemas
-  - `app/routers/candidate_routes.py` — `POST /api/candidates/upload`, `GET /api/candidates`, `GET /api/candidates/{id}`, `PATCH /api/candidates/{id}`, `PATCH /api/candidates/{id}/evaluation`, `POST /api/candidates/{id}/re-evaluate`, `GET /api/candidates/{id}/pdf`
-  - `tests/test_human_review.py`
-- **Verification:** HR can edit extracted fields, override skill match statuses, recalculate skill coverage, update application status, and view the original PDF only when logged in.
+- [x] `app/schemas.py` — `CandidateSummaryResponse`, `EvaluationResponse`, `AuditLogResponse`, `CandidateDetailResponse`, `CandidateUpdateRequest`, `SkillOverrideItem`, `EvaluationUpdateRequest`, `DashboardStatsResponse`
+- [x] `app/routers/candidate_routes.py` — `GET /api/candidates/stats`, `POST /api/candidates/upload`, `GET /api/candidates`, `GET /api/candidates/{id}`, `PATCH /api/candidates/{id}`, `PATCH /api/candidates/{id}/evaluation`, `POST /api/candidates/{id}/re-evaluate`, `GET /api/candidates/{id}/pdf`
+- [x] `app/main.py` — Mounted `candidate_router`
+- [x] `tests/conftest.py` & `tests/test_human_review.py` — Verified `401` guards on all routes & PDFs, orphan file cleanup on LLM error, duplicate warnings, chronological directory filtering, inline HR edits, skill overrides, and re-evaluation override preservation
 
 ---
 

@@ -21,6 +21,8 @@ def client(tmp_path, monkeypatch):
     monkeypatch.setenv("UPLOAD_DIR", str(upload_dir))
     monkeypatch.setenv("APP_SECRET_KEY", "test-secret-key-for-automated-tests-only")
     monkeypatch.setenv("ALLOW_SELF_REGISTRATION", "false")
+    monkeypatch.setenv("LLM_PROVIDER", "gemini")
+    monkeypatch.setenv("GEMINI_API_KEY", "")
     get_settings.cache_clear()
 
     test_engine = _build_engine(f"sqlite:///{db_path.as_posix()}")

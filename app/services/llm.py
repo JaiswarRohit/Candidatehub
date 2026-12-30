@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import json
+import re
 import time
-from typing import Literal
+from typing import Any, ClassVar
 
 import requests
-from pydantic import BaseModel, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
 from app.config import Settings, get_settings
 
@@ -26,51 +27,87 @@ class LLMServiceError(Exception):
         self.detail = detail
 
 
-class LLMExperienceEntry(BaseModel):
+class _LenientLLMModel(BaseModel):
+    """LLM JSON is sloppy: one null, number-as-text or bare string must not fail the whole upload."""
+
+    model_config = ConfigDict(coerce_numbers_to_str=True)
+    text_key: ClassVar[str | None] = None  # field a bare string item maps to, e.g. ["Q1", "Q2"]
+
+    @model_validator(mode="before")
+    @classmethod
+    def _tolerate_llm_slips(cls, data: Any) -> Any:
+        if isinstance(data, str) and cls.text_key:
+            return {cls.text_key: data}
+        if not isinstance(data, dict):
+            return data
+        cleaned: dict[str, Any] = {}
+        for key, value in data.items():
+            field = cls.model_fields.get(key)
+            if field is None or value is None:
+                continue  # unknown key or null -> field default (None / "" / [])
+            if isinstance(value, list):
+                if field.annotation is str:
+                    value = "; ".join(str(v) for v in value if v is not None)
+                else:
+                    value = [v for v in value if v is not None]
+            cleaned[key] = value
+        return cleaned
+
+
+class LLMExperienceEntry(_LenientLLMModel):
     company: str = ""
     role: str = ""
     duration: str = ""
     highlights: str = ""
 
 
-class LLMEducationEntry(BaseModel):
+class LLMEducationEntry(_LenientLLMModel):
     degree: str = ""
     institution: str = ""
     year: str = ""
 
 
-class LLMSkillMatchItem(BaseModel):
-    skill: str
-    category: Literal["required", "preferred"] = "required"
-    status: Literal["matched", "missing"] = "missing"
+class LLMSkillMatchItem(_LenientLLMModel):
+    skill: str = ""
+    # Free text on purpose: reconcile_skill_matches treats anything but "matched" as missing.
+    category: str = "required"
+    status: str = "missing"
+    evidence_quote: str = ""
+
+    @field_validator("category", "status", mode="before")
+    @classmethod
+    def _lowercase(cls, value: Any) -> Any:
+        return value.strip().lower() if isinstance(value, str) else value
+
+
+class LLMEvaluationPoint(_LenientLLMModel):
+    text_key = "point"
+    point: str = ""
     evidence_quote: str = ""
 
 
-class LLMEvaluationPoint(BaseModel):
-    point: str
-    evidence_quote: str = ""
-
-
-class LLMGapPoint(BaseModel):
-    point: str
+class LLMGapPoint(_LenientLLMModel):
+    text_key = "point"
+    point: str = ""
     missing_skill: str = ""
 
 
-class LLMInterviewQuestion(BaseModel):
-    question: str
+class LLMInterviewQuestion(_LenientLLMModel):
+    text_key = "question"
+    question: str = ""
     focus_area: str = ""
     rationale: str = ""
 
 
-class LLMResumeAnalysis(BaseModel):
-    """Strict structured output expected from Gemini/Groq/Ollama resume analysis."""
+class LLMResumeAnalysis(_LenientLLMModel):
+    """Structured output expected from Gemini/Groq/Ollama, tolerant of common LLM formatting slips."""
 
     full_name: str | None = None
     email: str | None = None
     phone: str | None = None
     location: str | None = None
     links: list[str] = Field(default_factory=list)
-    total_experience_years: float | None = Field(default=None, ge=0.0, le=60.0)
+    total_experience_years: float | None = None
     experience_entries: list[LLMExperienceEntry] = Field(default_factory=list)
     education: list[LLMEducationEntry] = Field(default_factory=list)
     extracted_skills: list[str] = Field(default_factory=list)
@@ -79,6 +116,24 @@ class LLMResumeAnalysis(BaseModel):
     strengths: list[LLMEvaluationPoint] = Field(default_factory=list)
     gaps: list[LLMGapPoint] = Field(default_factory=list)
     interview_questions: list[LLMInterviewQuestion] = Field(default_factory=list)
+
+    @field_validator("total_experience_years", mode="before")
+    @classmethod
+    def _parse_years(cls, value: Any) -> float | None:
+        if isinstance(value, str):  # "5+", "about 6 years" -> first number
+            match = re.search(r"\d+(?:\.\d+)?", value)
+            value = float(match.group()) if match else None
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            return None
+        return float(value) if 0 <= value <= 60 else None
+
+    @model_validator(mode="after")
+    def _drop_empty_items(self) -> "LLMResumeAnalysis":
+        self.skill_matches = [m for m in self.skill_matches if m.skill.strip()]
+        self.strengths = [s for s in self.strengths if s.point.strip()]
+        self.gaps = [g for g in self.gaps if g.point.strip()]
+        self.interview_questions = [q for q in self.interview_questions if q.question.strip()]
+        return self
 
 
 def build_evaluation_prompt(
@@ -175,7 +230,8 @@ def _post_with_retries(
         try:
             resp = requests.post(url, headers=headers, json=body, timeout=REQUEST_TIMEOUT)
         except requests.Timeout:
-            last_error = LLMServiceError(504, "LLM request timed out. Please retry shortly.")
+            # No retry: 3 x 45s read timeouts would hold the upload ~140s (SRE budget is ~60s).
+            raise LLMServiceError(504, "LLM request timed out. Please retry shortly.")
         except requests.RequestException:
             last_error = LLMServiceError(503, "Could not reach the configured LLM service.")
         else:

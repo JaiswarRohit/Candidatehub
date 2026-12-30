@@ -348,3 +348,71 @@ def test_duplicate_detection_and_job_edit_refresh(client):
         # 1/2 required * 50 + 1/1 preferred * 50 = 25 + 50 = 75.0%
         assert ev1.skill_coverage_pct == 75.0
         assert "gap of 2 yrs" in ev1.experience_fit
+
+
+def test_llm_output_tolerates_common_formatting_slips():
+    from app.services.llm import _parse_llm_json
+
+    sloppy = {
+        "full_name": "Sam Lee",
+        "phone": 4155550123,
+        "total_experience_years": "5+ years",
+        "links": None,
+        "education": [{"degree": "BSc", "institution": "State U", "year": 2020}],
+        "experience_entries": [{"company": "Acme", "highlights": ["Built APIs", "Led migration"]}],
+        "skill_matches": [
+            {"skill": "Python", "category": "Required", "status": "Matched", "evidence_quote": "Python"},
+            {"skill": "SQL", "status": "partial"},
+            {"status": "matched"},
+        ],
+        "interview_questions": ["Walk me through the migration.", None],
+        "strengths": None,
+    }
+    parsed = _parse_llm_json(json.dumps(sloppy))
+    assert parsed.phone == "4155550123"
+    assert parsed.total_experience_years == 5.0
+    assert parsed.links == [] and parsed.strengths == []
+    assert parsed.education[0].year == "2020"
+    assert parsed.experience_entries[0].highlights == "Built APIs; Led migration"
+    assert [(m.skill, m.status, m.category) for m in parsed.skill_matches] == [
+        ("Python", "matched", "required"),
+        ("SQL", "partial", "required"),
+    ]
+    assert [q.question for q in parsed.interview_questions] == ["Walk me through the migration."]
+    assert _parse_llm_json(json.dumps({"total_experience_years": 400})).total_experience_years is None
+
+    # "partial" is not trusted as a match by the deterministic layer
+    rec = reconcile_skill_matches([m.model_dump() for m in parsed.skill_matches], ["Python", "SQL"], [], "Python")
+    assert [r["status"] for r in rec] == ["matched", "missing"]
+
+
+def test_evidence_verification_folds_pdf_typography():
+    resume = "Built a pro\ufb01le service.\nDesigned micro-\nservices and state-of-\nthe-art tooling.\nLed the team\u2019s migration \u2014 on time."
+    assert verify_evidence_quote("built a profile service", resume)
+    assert verify_evidence_quote("designed microservices", resume)
+    assert verify_evidence_quote("state-of-the-art tooling", resume)
+    assert verify_evidence_quote("led the team's migration - on time", resume)
+    assert not verify_evidence_quote("led the platform migration", resume)
+
+
+def test_llm_timeout_is_not_retried(monkeypatch, tmp_path):
+    calls = {"n": 0}
+
+    def slow_post(*args, **kwargs):
+        calls["n"] += 1
+        raise requests.Timeout()
+
+    monkeypatch.setattr(requests, "post", slow_post)
+    with pytest.raises(LLMServiceError) as exc:
+        analyze_resume("Resume text", "Dev", 1, ["Python"], [], settings=_test_settings(upload_dir=tmp_path), retry_delays=(0.0,))
+    assert exc.value.status_code == 504
+    assert calls["n"] == 1
+
+
+def test_clean_links_keeps_only_http_urls():
+    from app.schemas import CandidateUpdateRequest, clean_links
+
+    assert clean_links(
+        ["javascript:alert(1)", " https://github.com/sam ", "data:text/html,x", "HTTP://x.dev", "https://github.com/sam", "ftp://x"]
+    ) == ["https://github.com/sam", "HTTP://x.dev"]
+    assert CandidateUpdateRequest(links=["javascript:alert(1)", "https://a.dev"]).links == ["https://a.dev"]
