@@ -141,7 +141,7 @@ Password login works with no extra setup. To enable the **"Sign in with Google"*
   - `matching.py` — Typography-aware quote verification, deterministic skill coverage math, two-sided duplicate detection, hidden AI-instruction detection, and job-edit recalculation
 - **Database (`app/models.py`, `app/database.py`):** SQLite in `WAL` mode with foreign keys enabled locally, or PostgreSQL (Supabase) when `DATABASE_URL` points there (`users`, `jobs`, `candidates`, `evaluations`, `audit_logs`, `revoked_tokens`).
 - **Deployment (`Dockerfile`, `.dockerignore`, `.gcloudignore`):** single-worker container for Google Cloud Run; secrets and local data are never copied into the image or uploaded.
-- Detailed specs and diagrams live in [docs/SRS.md](docs/SRS.md), [docs/SPEC.md](docs/SPEC.md), [docs/SRE.md](docs/SRE.md), and [docs/TASKS.md](docs/TASKS.md) (with PDF exports alongside each).
+- Detailed specs and diagrams live in [docs/SRS.md](docs/SRS.md), [docs/SPEC.md](docs/SPEC.md), [docs/SRE.md](docs/SRE.md), and [docs/TASKS.md](docs/TASKS.md). PDF copies can be generated locally with `scripts/export_docs_pdf.py` (not committed).
 
 ---
 

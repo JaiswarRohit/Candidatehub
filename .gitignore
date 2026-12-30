@@ -28,3 +28,6 @@ Thumbs.db
 
 # Cloud Run settings with secrets (see README "Deploy Online")
 cloudrun.env.yaml
+
+# Doc PDF exports (regenerate with scripts/export_docs_pdf.py)
+docs/*.pdf
