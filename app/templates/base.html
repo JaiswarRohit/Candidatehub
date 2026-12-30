@@ -1,0 +1,113 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="{{ 'dark' if request.cookies.get('ch_theme') == 'dark' else 'light' }}">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>{% block title %}CandidateHub{% endblock %}</title>
+  <link rel="stylesheet" href="/static/css/app.css" />
+</head>
+<body class="page-{{ active_page or 'none' }}{% if request.cookies.get('ch_sidebar') == 'collapsed' %} sidebar-collapsed{% endif %}">
+  <div class="shell">
+    <aside class="sidebar" id="sidebar">
+      <a href="/dashboard" class="brand" title="CandidateHub">
+        <span class="brand-mark">CH</span>
+        <span class="brand-name nav-label">CandidateHub</span>
+      </a>
+
+      <nav class="nav-links" aria-label="Primary">
+        <a href="/dashboard" title="Dashboard" class="nav-link nav-dashboard {% if active_page == 'dashboard' %}active{% endif %}" {% if active_page == 'dashboard' %}aria-current="page"{% endif %}>
+          <svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 13h6V4H4zm10 7h6V11h-6zM4 20h6v-4H4zm10-16v4h6V4z" /></svg>
+          <span class="nav-label">Dashboard</span>
+        </a>
+        <a href="/jobs" title="Job Openings" class="nav-link nav-jobs {% if active_page == 'jobs' %}active{% endif %}" {% if active_page == 'jobs' %}aria-current="page"{% endif %}>
+          <svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4h6a2 2 0 0 1 2 2v1h3a1 1 0 0 1 1 1v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a1 1 0 0 1 1-1h3V6a2 2 0 0 1 2-2zm0 3h6V6H9z" /></svg>
+          <span class="nav-label">Job Openings</span>
+        </a>
+        <a href="/candidates" title="Candidates" class="nav-link nav-candidates {% if active_page == 'candidates' %}active{% endif %}" {% if active_page == 'candidates' %}aria-current="page"{% endif %}>
+          <svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zm8 1a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM2 20c0-3.3 3.1-6 7-6s7 2.7 7 6zm15.5 0c0-2-.8-3.8-2.1-5.1.5-.1 1-.1 1.6-.1 3.3 0 5 2.2 5 5.2z" /></svg>
+          <span class="nav-label">Candidates</span>
+        </a>
+      </nav>
+
+      <a href="/jobs#upload" class="btn btn-upload" title="Upload resume">
+        <svg class="upload-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M11 16V7.8l-3.3 3.3-1.4-1.4L12 4l5.7 5.7-1.4 1.4L13 7.8V16zm-6 4v-5h2v3h10v-3h2v5z" /></svg>
+        <span class="nav-label">Upload resume</span>
+      </a>
+
+      <div class="nav-user">
+        <div class="user-menu hidden" id="userMenu" role="menu" aria-label="Account">
+          <button type="button" class="user-menu-item" role="menuitem" id="toggleTeamDrawerBtn">Add HR teammate</button>
+          <button type="button" class="user-menu-item" role="menuitem" id="logoutBtn">Sign out</button>
+        </div>
+        <div class="user-row">
+          <button type="button" class="user-chip" id="userMenuBtn" aria-haspopup="menu" aria-expanded="false" aria-controls="userMenu" title="{{ user.full_name }}">
+            <span class="user-avatar" aria-hidden="true">{{ (user.full_name or user.email)[:1] | upper }}</span>
+            <span class="user-text nav-label">
+              <strong>{{ user.full_name }}</strong>
+              <span class="user-email">{{ user.email }}</span>
+            </span>
+            <svg class="kebab hide-collapsed" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 8a2 2 0 1 0 0-4 2 2 0 0 0 0 4zm0 6a2 2 0 1 0 0-4 2 2 0 0 0 0 4zm0 6a2 2 0 1 0 0-4 2 2 0 0 0 0 4z" /></svg>
+          </button>
+          <button type="button" class="sidebar-toggle" id="sidebarToggle" aria-controls="sidebar" aria-expanded="true" aria-label="Collapse menu" title="Collapse menu">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5h2v14H5zm12.4 1.4L16 5l-7 7 7 7 1.4-1.4L11.8 12z" /></svg>
+          </button>
+        </div>
+      </div>
+    </aside>
+
+    <div class="main-col">
+      <div class="advisory-strip">
+        <span><strong>Decision support only.</strong> AI pulls details and quotes from resumes to help you review. HR makes every status and hiring decision.</span>
+        <span class="strip-right">
+          <span class="health-label" id="healthProviderLabel">Checking system status...</span>
+          {% include "_theme_toggle.html" %}
+        </span>
+      </div>
+
+      <main class="container">
+        <div class="alert alert-info hidden" id="llmMissingBanner">
+          <span><strong>Gemini key not configured:</strong> Review, search, and manual edits work normally, but uploading new PDFs requires <code>GEMINI_API_KEY</code> in <code>.env</code>.</span>
+          <button type="button" class="btn btn-sm" id="dismissLlmBannerBtn">Dismiss</button>
+        </div>
+
+        <section class="card drawer hidden" id="teamDrawer">
+          <div class="row-between mb-8">
+            <div>
+              <h3>Add HR teammate</h3>
+              <div class="muted small">Create another HR login. You stay signed in.</div>
+            </div>
+            <button type="button" class="btn btn-sm" id="closeTeamDrawerBtn">Close</button>
+          </div>
+          <div class="alert hidden" id="teamFormAlert"></div>
+          <form id="teamRegisterForm">
+            <div class="form-grid mb-8">
+              <div>
+                <label for="teamFullName">Full name</label>
+                <input id="teamFullName" type="text" required minlength="2" maxlength="150" placeholder="e.g. Priya Nair" />
+              </div>
+              <div>
+                <label for="teamEmail">Work email</label>
+                <input id="teamEmail" type="email" required maxlength="255" placeholder="priya@company.local" />
+              </div>
+              <div>
+                <label for="teamPassword">Temporary password (8-72 bytes)</label>
+                <input id="teamPassword" type="password" required minlength="8" maxlength="72" placeholder="Minimum 8 characters" />
+              </div>
+            </div>
+            <div class="row-gap">
+              <button type="submit" class="btn btn-primary btn-sm" id="createTeamUserBtn">Create HR account</button>
+              <span class="toast-note hidden" id="teamSavedToast"></span>
+            </div>
+          </form>
+        </section>
+
+        {% block content %}{% endblock %}
+      </main>
+    </div>
+  </div>
+
+  <script src="/static/js/theme.js"></script>
+  <script src="/static/js/api.js"></script>
+  {% block scripts %}{% endblock %}
+</body>
+</html>

@@ -1,0 +1,57 @@
+{% extends "base.html" %}
+{% block title %}Dashboard — CandidateHub{% endblock %}
+
+{% block content %}
+<div class="row-between">
+  <div>
+    <h1>HR Overview</h1>
+    <div class="muted">Pipeline summary and recent uploads sorted by date</div>
+  </div>
+  <div class="row-gap">
+    <a href="/jobs" class="btn">Manage Jobs</a>
+    <a href="/jobs#upload" class="btn btn-primary">Upload Resume PDF</a>
+  </div>
+</div>
+
+<div class="alert alert-err hidden" id="dashboardError"></div>
+
+<section class="grid-4" aria-label="Pipeline totals">
+  <div class="card">
+    <div class="stat-label">Open Job Openings</div>
+    <div class="stat-val" id="statOpenJobs">-</div>
+  </div>
+  <div class="card">
+    <div class="stat-label">Total Candidates</div>
+    <div class="stat-val" id="statTotalCandidates">-</div>
+  </div>
+  <div class="card">
+    <div class="stat-label">Human Reviewed</div>
+    <div class="stat-val" id="statHumanReviewed">-</div>
+  </div>
+  <div class="card">
+    <div class="stat-label">Duplicate Alerts</div>
+    <div class="stat-val stat-val-warn" id="statDuplicates">-</div>
+  </div>
+</section>
+
+<section class="card">
+  <h3>Application Status Breakdown</h3>
+  <div class="status-bar" id="statusBreakdownBar">
+    <span class="muted small">Loading...</span>
+  </div>
+</section>
+
+<section class="card">
+  <div class="row-between mb-8">
+    <h3>Recent Uploads (Newest First)</h3>
+    <a href="/candidates" class="btn btn-sm">View All Candidates</a>
+  </div>
+  <div id="recentUploadsWrap">
+    <p class="muted small">Loading recent candidates...</p>
+  </div>
+</section>
+{% endblock %}
+
+{% block scripts %}
+<script src="/static/js/dashboard.js"></script>
+{% endblock %}

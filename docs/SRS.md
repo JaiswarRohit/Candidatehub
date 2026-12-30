@@ -20,11 +20,12 @@ CandidateHub helps HR reviewers organize job openings, upload candidate resumes 
 ## 2. Overall Description
 
 ### 2.1 System Context
-CandidateHub runs as a FastAPI web application backed by SQLite (via SQLAlchemy) and local disk storage for uploaded PDFs, serving a clean HTML/CSS/JavaScript HR interface directly from the server. Outbound AI calls go strictly from the backend to the configured LLM API (`gemini` by default).
+CandidateHub runs as a FastAPI web application backed by SQLite locally or PostgreSQL (Supabase) online (via SQLAlchemy), with uploaded PDFs on local disk or in a private Supabase Storage bucket, serving a clean HTML/CSS/JavaScript HR interface directly from the server. Outbound AI calls go strictly from the backend to the configured LLM API (`gemini` by default).
 
 ### 2.2 Operating Environment
 - Runtime: Python 3.15+ (Windows / Linux / macOS)
-- Database: SQLite 3 (WAL mode, foreign keys enforced)
+- Database: SQLite 3 locally (WAL mode, foreign keys enforced) or PostgreSQL (Supabase) online
+- Hosting: Docker container on Google Cloud Run (single instance) or any host that runs the `Dockerfile`
 - Browser: Any modern desktop browser (Chrome, Edge, Firefox)
 
 ### 2.3 Design Constraints & Policies
@@ -66,27 +67,27 @@ flowchart TD
 
 | ID | Requirement | Description & Validation Rules | Priority |
 | :--- | :--- | :--- | :--- |
-| **FR-1** | **HR Authentication & Access Control** | First HR user bootstraps via `/api/auth/register` (on a fresh DB, initialize/seed your HR account before exposing the app); once a user exists, registration requires an authenticated HR session (unless `ALLOW_SELF_REGISTRATION=true`). Passwords use bcrypt (<= 72 UTF-8 bytes). Valid login sets an `HttpOnly` JWT cookie (`exp` + `sub` required). All app pages (except `/login`), API endpoints (except `/health` and `/api/auth/login`), and candidate PDFs require authentication (`401` / redirect). | Core |
+| **FR-1** | **HR Authentication & Access Control** | First HR user bootstraps via `/api/auth/register` (on a fresh DB, initialize/seed your HR account before exposing the app); once a user exists, registration requires an authenticated HR session (unless `ALLOW_SELF_REGISTRATION=true`). Passwords use bcrypt (<= 72 UTF-8 bytes). Valid login sets an `HttpOnly` JWT cookie (`exp` + `sub` + `jti` required). All app pages (except `/login` and the public product info page at `/`, which shows only static content and fake demo screenshots, never candidate data; the dashboard lives at `/dashboard`), API endpoints (except `/health` and `/api/auth/login`), and candidate PDFs require authentication (`401` / redirect). | Core |
 | **FR-2** | **HR Dashboard** | Displays summary counts of open jobs, total candidates, candidates grouped by status, duplicate alerts needing review, and recent uploads. | Core |
 | **FR-3** | **Job Openings CRUD** | HR can create, view, edit, and open/close job openings with title, department, location, employment type, minimum years of experience, required skills, preferred skills, and configurable match weights (`required_weight + preferred_weight == 100`). | Core |
-| **FR-4** | **PDF Resume Upload & Validation** | Accepts `.pdf` uploads up to `MAX_UPLOAD_MB` (10 MB). Validates `.pdf` extension, `%PDF-` magic header, and extractable non-empty text via `pypdf`. Stores safely with UUID filename; deletes temporary file if parsing/LLM fails. | Core |
-| **FR-5** | **Candidate Detail Extraction** | Extracts `full_name`, `email`, `phone`, `location`, `links`, `total_experience_years`, `experience_entries`, `education`, and `extracted_skills` via Gemini strict JSON output. Missing details remain `null` / `[]` (no guessing). | Core |
+| **FR-4** | **PDF Resume Upload & Validation** | Accepts `.pdf` uploads up to `MAX_UPLOAD_MB` (10 MB) and at most 5 pages (longer PDFs get `422`). Validates `.pdf` extension, `%PDF-` magic header, and extractable non-empty text via `pypdf`. Stores safely with UUID filename (local folder or private Supabase bucket; display names over 255 characters are shortened); deletes the stored file if parsing/LLM fails. | Core |
+| **FR-5** | **Candidate Detail Extraction** | Extracts `full_name`, `email`, `phone`, `location`, `links`, `total_experience_years`, `experience_entries`, `education`, and `extracted_skills` via Gemini strict JSON output. Missing details remain `null` / `[]` (no guessing); contact values longer than their database column are dropped for HR to fill in. | Core |
 | **FR-6** | **Skill Comparison & Evidence Grounding** | Compares candidate skills against job `required_skills` and `preferred_skills`. Lists matched and missing skills. Every matched skill includes a verbatim `evidence_quote` from the resume, checked by backend string matching (`evidence_verified`). | Core |
 | **FR-7** | **Candidate Profile & Status Tracking** | Displays full candidate profile alongside raw resume text / PDF preview. HR manually sets `application_status` (`New`, `In Review`, `Shortlisted`, `Interview`, `On Hold`, `Archived`) and saves private HR review notes. | Core |
 | **FR-8** | **Search & Filtering** | Filters candidates by `job_id`, `status`, `skill`, and keyword query `q` (searching name, email, location, and resume text). Default order is newest first (`created_at DESC`). | Core |
 | **FR-9** | **Evaluation Summary with Evidence** | Generates a neutral, readable narrative summary highlighting evidence-backed strengths and missing gaps without recommending "Hire" or "Reject". | Core |
 | **FR-10** | **Human Review & Field/Match Correction** | HR can inline-edit any extracted field and manually override any job skill match (`overridden_matched` / `overridden_missing` with `source="human_verified"`) with an optional reviewer note. Updates flag `human_corrected` / `human_reviewed`, record an `AuditLog` entry, and recompute match metrics. | Core / Acceptance |
 | **FR-11** | **Transparent Configurable Skills-Match %** | Computes skill coverage deterministically in Python from verified/overridden skill statuses and job weights, displaying the exact breakdown (`X/Y required`, `A/B preferred`, formula text). | Bonus |
-| **FR-12** | **Duplicate Detection & Interview Questions** | Detects likely duplicate resumes using file SHA-256, normalized text SHA-256, email/phone, and name overlap, showing non-blocking warnings. Generates 4–6 role-specific interview questions targeting resume claims and skill gaps. | Bonus |
+| **FR-12** | **Duplicate Detection & Interview Questions** | Detects likely duplicate resumes using file SHA-256, normalized text SHA-256, email/phone, and name overlap, showing non-blocking warnings on both candidates; dismissing, editing, or deleting either one updates the other. Generates 4–6 role-specific interview questions targeting resume claims and skill gaps. | Bonus |
 
 ---
 
 ## 4. Non-Functional Requirements
 
-- **NFR-1 Security & Privacy:** Passwords hashed with `bcrypt`; JWT tokens stored in `HttpOnly`, `SameSite=Lax` cookies; PDFs served only through authenticated `GET /api/candidates/{id}/pdf`; no PII or API keys written to application logs.
-- **NFR-2 Reliability & Error Handling:** Outbound Gemini API calls use explicit timeouts (`10s` connect, `45s` read) and bounded retries on `429`/`503`. Invalid inputs return clear `400`/`422`/`413` responses; SQLite runs in WAL mode with foreign keys enabled.
+- **NFR-1 Security & Privacy:** Passwords hashed with `bcrypt`; sign-in is blocked for 15 minutes after 5 failed attempts per email or 20 per client IP (`429`); logout revokes the session token server-side (`revoked_tokens`), so a copied cookie stops working; JWT tokens stored in `HttpOnly`, `SameSite=Lax` cookies; PDFs served only through authenticated `GET /api/candidates/{id}/pdf`; no PII or API keys written to application logs; resume text that tries to instruct the AI is flagged to HR; on Supabase the PDF bucket must be private (checked by `/health`) and tables have row level security enabled.
+- **NFR-2 Reliability & Error Handling:** Outbound Gemini API calls use explicit timeouts (`10s` connect, `45s` read) and bounded retries on `429`/`503`. Invalid inputs return clear `400`/`422`/`413` responses; SQLite runs in WAL mode with foreign keys enabled; Postgres connections are checked before use.
 - **NFR-3 Explainability & Auditability:** Every AI match links to verbatim evidence; overrides and edits are persisted in `audit_logs` with user ID and timestamp.
-- **NFR-4 Maintainability:** Clean separation between API routers, services (`pdf_parser`, `llm`, `matching`), ORM models, and UI templates/scripts; full automated `pytest` coverage across auth, validation, matching math, and human corrections.
+- **NFR-4 Maintainability:** Clean separation between API routers, services (`pdf_parser`, `storage`, `llm`, `matching`), ORM models, and UI templates/scripts; full automated `pytest` coverage across auth, validation, matching math, and human corrections.
 
 ---
 

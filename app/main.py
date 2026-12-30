@@ -4,38 +4,33 @@ from __future__ import annotations
 
 import logging
 import time
-import uuid
 from contextlib import asynccontextmanager
+
+from pathlib import Path
 
 from fastapi import Depends, FastAPI, Request
 from fastapi.responses import JSONResponse
+from fastapi.staticfiles import StaticFiles
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session
 
+from app.auth import LoginAttemptLimiter
 from app.config import get_settings
 from app.database import check_db_health, engine as default_engine, get_db, init_db
 from app.routers.auth_routes import router as auth_router
 from app.routers.candidate_routes import router as candidate_router
 from app.routers.google_auth_routes import router as google_auth_router
 from app.routers.job_routes import router as job_router
+from app.routers.page_routes import router as page_router
+from app.services.storage import storage_ok
+
+STATIC_DIR = Path(__file__).resolve().parent / "static"
 
 logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s | %(levelname)s | %(name)s | %(message)s",
 )
 logger = logging.getLogger("candidatehub")
-
-
-def _check_upload_dir_writable(upload_dir) -> bool:
-    """Confirm upload directory exists and allows creating/removing files."""
-    try:
-        upload_dir.mkdir(parents=True, exist_ok=True)
-        probe = upload_dir / f".probe-{uuid.uuid4().hex}"
-        probe.write_text("ok", encoding="utf-8")
-        probe.unlink()
-        return True
-    except OSError:
-        return False
 
 
 def create_app(db_engine: Engine | None = None) -> FastAPI:
@@ -73,6 +68,8 @@ def create_app(db_engine: Engine | None = None) -> FastAPI:
         openapi_url=None if settings.is_production else "/openapi.json",
     )
 
+    application.state.login_limiter = LoginAttemptLimiter()
+
     @application.middleware("http")
     async def reject_oversized_uploads(request: Request, call_next):
         """Starlette spools the whole multipart body to disk before the route runs; refuse big ones up front."""
@@ -88,6 +85,29 @@ def create_app(db_engine: Engine | None = None) -> FastAPI:
                 content={"detail": f"PDF exceeds maximum allowed size of {settings.max_upload_mb} MB."},
             )
         return await call_next(request)
+
+    @application.middleware("http")
+    async def add_security_headers(request: Request, call_next):
+        """Attach baseline security headers and strict CSP on application responses."""
+        response = await call_next(request)
+        response.headers.setdefault("X-Content-Type-Options", "nosniff")
+        response.headers.setdefault("Referrer-Policy", "same-origin")
+
+        path = request.url.path
+        if path.startswith("/static/"):
+            # Revalidate with the ETag on every load so HR never runs stale JS/CSS after an update.
+            response.headers.setdefault("Cache-Control", "no-cache")
+        if path in ("/docs", "/redoc"):
+            return response
+        if path.startswith("/api/candidates/") and path.endswith("/pdf"):
+            # Allow embedded PDF viewer inside our same-origin iframe without object-src 'none' blocking it.
+            response.headers.setdefault("Content-Security-Policy", "frame-ancestors 'self'")
+        else:
+            response.headers.setdefault(
+                "Content-Security-Policy",
+                "default-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'self'",
+            )
+        return response
 
     @application.middleware("http")
     async def log_requests(request: Request, call_next):
@@ -109,18 +129,22 @@ def create_app(db_engine: Engine | None = None) -> FastAPI:
         """Return readiness status for database, upload storage, and LLM configuration."""
         settings = get_settings()
         db_ok = check_db_health(db)
-        storage_ok = _check_upload_dir_writable(settings.upload_dir)
-        healthy = db_ok and storage_ok
+        storage_healthy = storage_ok(settings)
+        healthy = db_ok and storage_healthy
 
         payload = {
             "status": "ok" if healthy else "degraded",
             "database": "ok" if db_ok else "error",
-            "storage": "ok" if storage_ok else "error",
+            "storage": "ok" if storage_healthy else "error",
             "llm_provider": settings.llm_provider,
             "llm_configured": settings.is_llm_configured(),
         }
         return JSONResponse(status_code=200 if healthy else 503, content=payload)
 
+    STATIC_DIR.mkdir(parents=True, exist_ok=True)
+    application.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
+
+    application.include_router(page_router)
     application.include_router(auth_router)
     application.include_router(google_auth_router)
     application.include_router(job_router)

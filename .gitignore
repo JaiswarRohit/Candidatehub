@@ -25,3 +25,6 @@ sample_resumes/
 .idea/
 .DS_Store
 Thumbs.db
+
+# Cloud Run settings with secrets (see README "Deploy Online")
+cloudrun.env.yaml

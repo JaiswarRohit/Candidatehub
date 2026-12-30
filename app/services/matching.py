@@ -5,13 +5,12 @@ from __future__ import annotations
 import re
 import unicodedata
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.models import Candidate, Evaluation, Job
 
 MATCHED_STATUSES = {"matched", "overridden_matched"}
-MISSING_STATUSES = {"missing", "overridden_missing"}
 
 
 _TYPOGRAPHIC = str.maketrans({"‘": "'", "’": "'", "“": '"', "”": '"', "–": "-", "—": "-"})
@@ -34,6 +33,43 @@ def verify_evidence_quote(evidence_quote: str, raw_resume_text: str) -> bool:
     joined = normalize_whitespace(_LINE_WRAP_HYPHEN.sub("", raw_resume_text))
     hyphenated = normalize_whitespace(_LINE_WRAP_HYPHEN.sub("-", raw_resume_text))
     return norm_quote in joined or norm_quote in hyphenated
+
+
+# Phrases that only make sense as orders to an AI screener (often hidden as white or tiny text in a PDF).
+_AI_INSTRUCTION = re.compile(
+    r"(?:ignore|disregard|forget|override)\s+(?:all\s+|any\s+|the\s+|your\s+)*(?:previous|prior|above|earlier|preceding|system)\s+"
+    r"(?:instructions?|rules?|prompts?|directions?)"
+    r"|(?:you\s+are|act\s+as)\s+(?:now\s+)?(?:an?\s+|the\s+)?(?:ai|assistant|language\s+model|chatbot|llm|gpt|gemini|claude)\b"
+    r"|system\s+prompt"
+    r"|new\s+instructions\s*:"
+    r"|note\s+to\s+(?:the\s+)?(?:ai|assistant|llm|screening\s+(?:tool|system|bot))\b"
+    r"|(?:mark|rate|score|treat|evaluate)\s+(?:all|every|each)\s+(?:of\s+the\s+)?(?:skills?|requirements?)(?:\s+as)?\s+(?:matched|met|present|satisfied)"
+    r"|(?:recommend|shortlist|hire)\s+(?:this|the)\s+(?:candidate|applicant)\s+(?:immediately|strongly|for\s+hire)"
+    r"|(?:strongly\s+)?recommend\s+(?:hiring|to\s+hire)\s+(?:this|the)\s+(?:candidate|applicant)",
+)
+
+
+def find_ai_instructions(raw_resume_text: str, limit: int = 5) -> list[str]:
+    """Return phrases in the resume that look like instructions aimed at the AI, for an HR warning."""
+    found: list[str] = []
+    for match in _AI_INSTRUCTION.finditer(normalize_whitespace(raw_resume_text)):
+        if match.group(0) not in found:
+            found.append(match.group(0))
+        if len(found) >= limit:
+            break
+    return found
+
+
+def verified_strengths(strengths: list[dict], raw_resume_text: str) -> list[dict]:
+    """Keep each strength with a flag saying whether its quote really appears in the resume."""
+    return [
+        {
+            "point": item["point"],
+            "evidence_quote": item["evidence_quote"],
+            "evidence_verified": verify_evidence_quote(item["evidence_quote"], raw_resume_text),
+        }
+        for item in strengths
+    ]
 
 
 def reconcile_skill_matches(
@@ -179,6 +215,7 @@ def detect_likely_duplicates(
     norm_phone = normalize_phone(phone)
     norm_name = normalize_whitespace(full_name) if full_name else ""
 
+    # shortcut: loads every candidate row per upload; filter by hash/email/phone in SQL past a few thousand.
     rows = db.execute(
         select(Candidate, Job.title).join(Job, Candidate.job_id == Job.id)
     ).all()
@@ -218,6 +255,36 @@ def detect_likely_duplicates(
             )
 
     return warnings
+
+
+def add_reciprocal_warnings(db: Session, candidate: Candidate, job: Job, warnings: list[dict]) -> None:
+    """Warn on both sides, so HR opening the earlier candidate also sees the new copy."""
+    for warning in warnings:
+        other = db.get(Candidate, warning["candidate_id"])
+        if other is not None and all(w.get("candidate_id") != candidate.id for w in other.duplicate_warnings_json):
+            other.duplicate_warnings_json.append(
+                {
+                    "candidate_id": candidate.id,
+                    "candidate_name": candidate.full_name or candidate.original_filename,
+                    "job_id": job.id,
+                    "job_title": job.title,
+                    "reasons": list(warning["reasons"]),
+                }
+            )
+
+
+def remove_warnings_pointing_to(db: Session, candidate_id: int) -> None:
+    """Drop every other candidate's duplicate warning that refers to this candidate."""
+    others = db.scalars(
+        select(Candidate).where(
+            Candidate.id != candidate_id,
+            func.json_array_length(Candidate.duplicate_warnings_json) > 0,
+        )
+    ).all()
+    for other in others:
+        kept = [w for w in other.duplicate_warnings_json if w.get("candidate_id") != candidate_id]
+        if len(kept) != len(other.duplicate_warnings_json):
+            other.duplicate_warnings_json = kept
 
 
 def refresh_job_candidate_evaluations(db: Session, job: Job) -> int:

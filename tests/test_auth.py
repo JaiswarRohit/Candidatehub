@@ -219,3 +219,75 @@ def test_invalid_registration_inputs_return_422(client):
         json={"full_name": "Test User", "email": "ok@candidatehub.local", "password": "123"},
     )
     assert short_pw.status_code == 422
+
+
+def test_login_locks_after_five_failures_and_success_resets(auth_client):
+    auth_client.post("/api/auth/logout")
+    creds = {"email": "alex.morgan@candidatehub.local", "password": "wrong-password"}
+    for _ in range(4):
+        assert auth_client.post("/api/auth/login", json=creds).status_code == 401
+    # A correct password before the limit still works and clears the count.
+    good = {"email": "alex.morgan@candidatehub.local", "password": "StrongPassword!123"}
+    assert auth_client.post("/api/auth/login", json=good).status_code == 200
+    for _ in range(5):
+        assert auth_client.post("/api/auth/login", json=creds).status_code == 401
+    locked = auth_client.post("/api/auth/login", json=good)  # even the right password waits now
+    assert locked.status_code == 429
+    assert int(locked.headers["retry-after"]) > 0
+    assert "Too many failed sign-in attempts" in locked.json()["detail"]
+
+
+def test_login_ip_limit_stops_password_spraying_across_emails(client):
+    for i in range(20):
+        r = client.post("/api/auth/login", json={"email": f"user{i}@example.test", "password": "guess-123"})
+        assert r.status_code == 401
+    r = client.post("/api/auth/login", json={"email": "user99@example.test", "password": "guess-123"})
+    assert r.status_code == 429
+
+
+def test_logout_revokes_a_copied_session_cookie(auth_client):
+    copied = auth_client.cookies.get(COOKIE_NAME)
+    assert auth_client.get("/api/auth/me").status_code == 200
+    auth_client.post("/api/auth/logout")
+    auth_client.cookies.set(COOKIE_NAME, copied)  # attacker replays the stolen cookie
+    assert auth_client.get("/api/auth/me").status_code == 401
+    assert auth_client.get("/dashboard", follow_redirects=False).status_code == 303
+
+
+def test_token_without_jti_is_rejected(auth_client):
+    settings = get_settings()
+    user_id = auth_client.get("/api/auth/me").json()["id"]
+    auth_client.cookies.clear()
+    old_style = jwt.encode(
+        {"sub": str(user_id), "exp": datetime.now(timezone.utc) + timedelta(hours=1)},
+        settings.app_secret_key,
+        algorithm=JWT_ALGORITHM,
+    )
+    assert auth_client.get("/api/auth/me", headers={"Authorization": f"Bearer {old_style}"}).status_code == 401
+
+
+def test_behind_proxy_lockout_uses_proxy_appended_ip_not_spoofed_one(client, monkeypatch):
+    from app.config import get_settings
+
+    monkeypatch.setenv("BEHIND_PROXY", "true")
+    get_settings.cache_clear()
+    for i in range(20):  # attacker rotates a fake first entry; the proxy-appended last entry stays the same
+        r = client.post(
+            "/api/auth/login",
+            json={"email": f"user{i}@example.test", "password": "guess-123"},
+            headers={"X-Forwarded-For": f"10.0.0.{i}, 203.0.113.7"},
+        )
+        assert r.status_code == 401
+    blocked = client.post(
+        "/api/auth/login",
+        json={"email": "other@example.test", "password": "guess-123"},
+        headers={"X-Forwarded-For": "10.9.9.9, 203.0.113.7"},
+    )
+    assert blocked.status_code == 429
+    other_visitor = client.post(
+        "/api/auth/login",
+        json={"email": "other@example.test", "password": "guess-123"},
+        headers={"X-Forwarded-For": "198.51.100.4"},
+    )
+    assert other_visitor.status_code == 401
+    get_settings.cache_clear()

@@ -1,4 +1,4 @@
-"""Database engine setup, SQLite pragmas, session dependency, and initialization."""
+"""Database engine setup (SQLite locally, Postgres e.g. Supabase online), session dependency, and initialization."""
 
 from __future__ import annotations
 
@@ -25,9 +25,14 @@ def _build_engine(database_url: str) -> Engine:
         if db_file and db_file != ":memory:":
             Path(db_file).parent.mkdir(parents=True, exist_ok=True)
 
-    eng = create_engine(database_url, connect_args=connect_args, future=True)
+    is_sqlite = database_url.startswith("sqlite")
+    if database_url.startswith("postgresql+psycopg"):
+        # Supabase's pooler (transaction mode) cannot keep server-side prepared statements.
+        connect_args["prepare_threshold"] = None
+    # pre_ping: the pooler drops idle connections; test each one before use instead of failing a request.
+    eng = create_engine(database_url, connect_args=connect_args, pool_pre_ping=not is_sqlite, future=True)
 
-    if database_url.startswith("sqlite"):
+    if is_sqlite:
         @event.listens_for(eng, "connect")
         def _set_sqlite_pragmas(dbapi_connection, _connection_record) -> None:
             cursor = dbapi_connection.cursor()
@@ -59,7 +64,14 @@ def init_db(target_engine: Engine | None = None) -> None:
     import app.models  # noqa: F401
 
     get_settings().upload_dir.mkdir(parents=True, exist_ok=True)
-    Base.metadata.create_all(bind=target_engine or engine)
+    eng = target_engine or engine
+    Base.metadata.create_all(bind=eng)
+    if eng.dialect.name == "postgresql":
+        # Supabase also serves tables in the public schema through its Data API. Row level security with
+        # no policies blocks that path; the app connects as the table owner, which RLS does not restrict.
+        with eng.begin() as conn:
+            for table in Base.metadata.sorted_tables:
+                conn.execute(text(f'ALTER TABLE "{table.name}" ENABLE ROW LEVEL SECURITY'))
 
 
 def check_db_health(db: Session) -> bool:

@@ -1,0 +1,122 @@
+{% extends "base.html" %}
+{% block title %}Job Openings — CandidateHub{% endblock %}
+
+{% block content %}
+<div class="row-between">
+  <div>
+    <h1>Job Openings</h1>
+    <div class="muted">Create, edit, open/close roles and upload candidate PDFs against open positions</div>
+  </div>
+  <button type="button" class="btn btn-primary" id="newJobBtn">+ Create Job Opening</button>
+</div>
+
+<div class="alert alert-err hidden" id="jobsErrorAlert"></div>
+<div class="alert alert-ok hidden" id="jobsSuccessAlert"></div>
+
+<section class="card hidden" id="jobFormCard">
+  <div class="row-between mb-8">
+    <h3 id="jobFormHeading">Create Job Opening</h3>
+    <button type="button" class="btn btn-sm" id="cancelJobBtn">Cancel</button>
+  </div>
+  <form id="jobForm">
+    <div class="form-grid mb-8">
+      <div>
+        <label for="jobTitle">Job Title</label>
+        <input id="jobTitle" type="text" required minlength="2" maxlength="200" placeholder="Backend Python Engineer" />
+      </div>
+      <div>
+        <label for="jobDept">Department</label>
+        <input id="jobDept" type="text" required maxlength="120" value="Engineering" />
+      </div>
+      <div>
+        <label for="jobLocation">Location</label>
+        <input id="jobLocation" type="text" required maxlength="150" value="Remote" />
+      </div>
+      <div>
+        <label for="jobType">Employment Type</label>
+        <input id="jobType" type="text" required maxlength="60" value="Full-time" />
+      </div>
+      <div>
+        <label for="jobMinExp">Min Experience (Years)</label>
+        <input id="jobMinExp" type="number" min="0" max="50" step="0.5" value="2" required />
+      </div>
+    </div>
+
+    <div class="form-grid mb-8">
+      <div>
+        <label for="jobReqWeight">Required Skills Weight (%)</label>
+        <input id="jobReqWeight" type="number" min="1" max="100" value="75" required />
+      </div>
+      <div>
+        <label for="jobPrefWeight">Preferred Skills Weight (%)</label>
+        <input id="jobPrefWeight" type="number" min="0" max="99" value="25" required />
+      </div>
+    </div>
+    <div class="mb-8" id="weightHint"></div>
+
+    <div class="form-grid mb-8">
+      <div>
+        <label for="jobReqSkills">Required Skills (comma-separated)</label>
+        <input id="jobReqSkills" type="text" required placeholder="Python, FastAPI, SQL, Git" />
+      </div>
+      <div>
+        <label for="jobPrefSkills">Preferred Skills (comma-separated)</label>
+        <input id="jobPrefSkills" type="text" placeholder="Docker, Pytest" />
+      </div>
+    </div>
+
+    <div class="field">
+      <label for="jobDescription">Role Description (optional)</label>
+      <textarea id="jobDescription" rows="3" maxlength="10000" placeholder="Brief overview of responsibilities..."></textarea>
+    </div>
+
+    <button type="submit" class="btn btn-primary" id="saveJobBtn">Save Job Opening</button>
+  </form>
+</section>
+
+<section class="card" id="upload">
+  <div class="row-between mb-8">
+    <h3>Upload PDF Resume</h3>
+    <span class="muted small">Open jobs only · Max 10 MB · Up to 5 pages · Text-based .pdf</span>
+  </div>
+  <div class="alert alert-err hidden" id="uploadErrorAlert"></div>
+  <form id="uploadForm">
+    <div class="form-grid mb-8">
+      <div>
+        <label for="uploadJobId">Target Job Opening</label>
+        <select id="uploadJobId" required></select>
+      </div>
+      <div>
+        <label for="uploadFile">Resume PDF File</label>
+        <input id="uploadFile" type="file" accept=".pdf,application/pdf" required />
+      </div>
+    </div>
+    <div class="row-gap">
+      <button type="submit" class="btn btn-primary" id="uploadSubmitBtn">Upload &amp; Analyze Resume</button>
+      <span class="muted small" id="uploadProgressText"></span>
+    </div>
+  </form>
+</section>
+
+<section class="card">
+  <div class="row-between mb-8">
+    <h3>All Openings</h3>
+    <div class="row-gap">
+      <label for="jobFilterStatus" class="small">Filter:</label>
+      <select id="jobFilterStatus" class="select-inline">
+        <option value="">All Statuses</option>
+        <option value="open">Open Only</option>
+        <option value="closed">Closed Only</option>
+      </select>
+      <input id="jobSearchInput" type="text" placeholder="Search title or skill..." class="select-inline" />
+    </div>
+  </div>
+  <div id="jobsListContainer">
+    <p class="muted small">Loading job openings...</p>
+  </div>
+</section>
+{% endblock %}
+
+{% block scripts %}
+<script src="/static/js/jobs.js"></script>
+{% endblock %}

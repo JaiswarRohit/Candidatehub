@@ -8,6 +8,8 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from app.models import APPLICATION_STATUSES, JOB_STATUSES
+
 EMAIL_PATTERN = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 MAX_SKILLS_PER_LIST = 50
 MAX_SKILL_LENGTH = 80
@@ -218,7 +220,7 @@ class JobUpdate(BaseModel):
 class JobStatusUpdate(BaseModel):
     """Payload to open or close a job opening."""
 
-    status: Literal["open", "closed"]
+    status: Literal[JOB_STATUSES]
 
 
 class JobResponse(BaseModel):
@@ -242,14 +244,7 @@ class JobResponse(BaseModel):
     updated_at: datetime
 
 
-ApplicationStatusLiteral = Literal[
-    "New",
-    "In Review",
-    "Shortlisted",
-    "Interview",
-    "On Hold",
-    "Archived",
-]
+ApplicationStatusLiteral = Literal[APPLICATION_STATUSES]
 
 SkillStatusLiteral = Literal["matched", "missing", "overridden_matched", "overridden_missing"]
 
@@ -333,6 +328,7 @@ class CandidateDetailResponse(BaseModel):
     hr_notes: str
     human_corrected: bool
     duplicate_warnings: list[dict]
+    suspicious_instructions: list[str] = []  # resume phrases that look like orders to the AI
     evaluation: EvaluationResponse | None
     audit_logs: list[AuditLogResponse]
     created_at: datetime
@@ -403,4 +399,3 @@ class DashboardStatsResponse(BaseModel):
     status_counts: dict[str, int]
     candidates_with_duplicates: int
     human_reviewed_count: int
-    recent_candidates: list[CandidateSummaryResponse]

@@ -1,16 +1,15 @@
-"""Safe PDF upload validation, hashing, text extraction, and UUID disk storage."""
+"""Safe PDF upload validation, hashing, and text extraction (storage lives in app.services.storage)."""
 
 from __future__ import annotations
 
 import hashlib
 import io
-import uuid
 from pathlib import Path
 
 from pypdf import PdfReader
-from pypdf.errors import PdfReadError
 
 MIN_EXTRACTABLE_CHARS = 20
+MAX_PDF_PAGES = 5  # resumes are short; also stops a huge PDF from tying up the server
 
 
 class PDFValidationError(Exception):
@@ -50,14 +49,16 @@ def validate_pdf_upload(filename: str | None, content: bytes, max_bytes: int) ->
     if not stripped_header.startswith(b"%PDF-"):
         raise PDFValidationError(422, "File content is not a valid PDF document (%PDF- header missing).")
 
+    if len(safe_name) > 255:  # column limit; Postgres rejects longer values instead of storing them
+        safe_name = safe_name[:251] + ".pdf"
     return safe_name
 
 
 def extract_text_from_pdf(content: bytes) -> str:
-    """Extract clean page-by-page text from a PDF; reject encrypted or image-only files."""
+    """Extract clean page-by-page text from a PDF; reject encrypted, image-only or over-long files."""
     try:
         reader = PdfReader(io.BytesIO(content))
-    except (PdfReadError, Exception):
+    except Exception:  # pypdf raises many types for broken files
         raise PDFValidationError(422, "Could not parse PDF file. It may be corrupted.")
 
     if reader.is_encrypted:
@@ -73,6 +74,15 @@ def extract_text_from_pdf(content: bytes) -> str:
             raise PDFValidationError(
                 422, "PDF is encrypted or password-protected. Please upload an unlocked PDF."
             )
+
+    try:
+        page_count = len(reader.pages)
+    except Exception:
+        raise PDFValidationError(422, "Could not parse PDF file. It may be corrupted.")
+    if page_count > MAX_PDF_PAGES:
+        raise PDFValidationError(
+            422, f"Resume has {page_count} pages; the limit is {MAX_PDF_PAGES}. Please upload a shorter PDF."
+        )
 
     pages_text: list[str] = []
     for page in reader.pages:
@@ -93,31 +103,3 @@ def extract_text_from_pdf(content: bytes) -> str:
         )
 
     return combined
-
-
-def save_pdf_safely(content: bytes, upload_dir: Path) -> str:
-    """Store uploaded PDF under a UUID filename and return the relative stored filename."""
-    upload_dir.mkdir(parents=True, exist_ok=True)
-    stored_filename = f"{uuid.uuid4().hex}.pdf"
-    target = upload_dir.resolve() / stored_filename
-    target.write_bytes(content)
-    return stored_filename
-
-
-def resolve_stored_pdf(upload_dir: Path, stored_filename: str) -> Path:
-    """Resolve a stored PDF filename safely inside upload_dir (prevents path traversal)."""
-    base = upload_dir.resolve()
-    candidate = (base / stored_filename).resolve()
-    if candidate.parent != base:
-        raise PDFValidationError(400, "Invalid stored PDF path.")
-    return candidate
-
-
-def delete_stored_pdf(upload_dir: Path, stored_filename: str) -> None:
-    """Remove a stored PDF safely during cleanup/rollback."""
-    try:
-        target = resolve_stored_pdf(upload_dir, stored_filename)
-        if target.exists():
-            target.unlink()
-    except (PDFValidationError, OSError):
-        pass

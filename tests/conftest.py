@@ -23,6 +23,9 @@ def client(tmp_path, monkeypatch):
     monkeypatch.setenv("ALLOW_SELF_REGISTRATION", "false")
     monkeypatch.setenv("LLM_PROVIDER", "gemini")
     monkeypatch.setenv("GEMINI_API_KEY", "")
+    monkeypatch.setenv("GOOGLE_CLIENT_ID", "")
+    monkeypatch.setenv("GOOGLE_CLIENT_SECRET", "")
+    monkeypatch.setenv("GOOGLE_ALLOWED_EMAILS", "")
     get_settings.cache_clear()
 
     test_engine = _build_engine(f"sqlite:///{db_path.as_posix()}")

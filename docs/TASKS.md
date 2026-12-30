@@ -9,7 +9,7 @@ This document tracks the build of **CandidateHub** step by step. Each step is co
 
 - [x] `.gitignore` — Ignore `.venv/`, `.env`, `data/`, `uploads/`, `sample_resumes/`, and cache files
 - [x] `.env.example` — Environment template (Gemini default, optional Groq/Ollama, app secret, DB/upload settings)
-- [x] `requirements.txt` — Pinned dependencies for Python 3.15
+- [x] `requirements.txt` — Pinned dependencies for Python 3.15 (test tools in `requirements-dev.txt`)
 - [x] `docs/SRS.md` — Software Requirements Specification (functional, non-functional, acceptance matrix)
 - [x] `docs/TASKS.md` — Living step-by-step build checklist (this file)
 - [x] `docs/SPEC.md` — Technical spec, DB schema, and API surface
@@ -57,7 +57,7 @@ This document tracks the build of **CandidateHub** step by step. Each step is co
 **Goal:** Build the backend resume pipeline—PDF validation & extraction, Gemini structured evaluation with evidence quotes, deterministic skill-coverage math, and duplicate detection.
 
 - [x] Step 4 polish — Added skill count/length bounds (`app/schemas.py`), detailed changed-field audit logs (`app/routers/job_routes.py`), and automatic evaluation refresh on job edits
-- [x] `app/services/__init__.py` & `app/services/pdf_parser.py` — `validate_pdf_upload()`, `compute_file_sha256()`, `compute_text_sha256()`, `extract_text_from_pdf()`, `save_pdf_safely()`, `resolve_stored_pdf()`, `delete_stored_pdf()`
+- [x] `app/services/__init__.py` & `app/services/pdf_parser.py` — `validate_pdf_upload()`, `compute_file_sha256()`, `compute_text_sha256()`, `extract_text_from_pdf()` (storage moved to `app/services/storage.py` in Step 10)
 - [x] `app/services/llm.py` — `analyze_resume()`, `build_evaluation_prompt()`, Pydantic `LLMResumeAnalysis`, Gemini REST call (`x-goog-api-key` header, bounded `429`/`503` retries) + optional Groq/Ollama support
 - [x] `app/services/matching.py` — `verify_evidence_quote()`, `reconcile_skill_matches()`, `calculate_skill_coverage()`, `assess_experience_fit()`, `detect_likely_duplicates()`, `refresh_job_candidate_evaluations()`
 - [x] `tests/test_pdf_and_matching.py` & `tests/test_jobs.py` — Verified PDF checks, mocked Gemini client, quote verification, coverage math, duplicate detection, and job-edit refresh
@@ -68,22 +68,21 @@ This document tracks the build of **CandidateHub** step by step. Each step is co
 **Goal:** Expose candidate upload, search/filter, human field correction, skill match override, status workflow, interview question regeneration, and protected PDF streaming.
 
 - [x] `app/schemas.py` — `CandidateSummaryResponse`, `EvaluationResponse`, `AuditLogResponse`, `CandidateDetailResponse`, `CandidateUpdateRequest`, `SkillOverrideItem`, `EvaluationUpdateRequest`, `DashboardStatsResponse`
-- [x] `app/routers/candidate_routes.py` — `GET /api/candidates/stats`, `POST /api/candidates/upload`, `GET /api/candidates`, `GET /api/candidates/{id}`, `PATCH /api/candidates/{id}`, `PATCH /api/candidates/{id}/evaluation`, `POST /api/candidates/{id}/re-evaluate`, `GET /api/candidates/{id}/pdf`
+- [x] `app/routers/candidate_routes.py` — `GET /api/candidates/stats`, `POST /api/candidates/upload`, `GET /api/candidates`, `GET /api/candidates/{id}`, `PATCH /api/candidates/{id}`, `PATCH /api/candidates/{id}/evaluation`, `POST /api/candidates/{id}/re-evaluate`, `DELETE /api/candidates/{id}`, `GET /api/candidates/{id}/pdf`
 - [x] `app/main.py` — Mounted `candidate_router`
 - [x] `tests/conftest.py` & `tests/test_human_review.py` — Verified `401` guards on all routes & PDFs, orphan file cleanup on LLM error, duplicate warnings, chronological directory filtering, inline HR edits, skill overrides, and re-evaluation override preservation
 
 ---
 
-## Step 7 — HR Web UI, Synthetic Demo Seed & Submission Docs
+## Step 7 — HR Web UI, Synthetic Demo Seed & Submission Docs [DONE]
 **Goal:** Build a clean, practical internal ATS frontend, generate synthetic sample data/PDFs, run the full test suite, and complete the submission `README.md`.
 
-- **Files to create:**
-  - `app/routers/page_routes.py` — HTML route handlers with auth redirects
-  - `app/templates/` — `base.html`, `login.html`, `dashboard.html`, `jobs.html`, `candidates.html`, `candidate_detail.html`
-  - `app/static/css/app.css`, `app/static/js/` (`api.js`, `dashboard.js`, `jobs.js`, `candidates.js`, `candidate_detail.js`)
-  - `scripts/seed_demo.py` — Seeds demo HR account, 3 synthetic jobs, and 5 realistic synthetic PDF resumes
-  - `README.md` — Prerequisites, setup, `.env`, DB schema, architecture, AI tools used, limitations, and verification results
-- **Verification:** Full `pytest` run passes, live server workflow verified end-to-end.
+- [x] `app/routers/page_routes.py` — Public info page `/`, protected HTML pages (`/dashboard`, `/jobs`, `/candidates`, `/candidates/{id}`, clean `404`), `/login` with Google SSO button + fixed error mapping, `sanitize_next_url()` open-redirect protection
+- [x] `app/main.py` — Mounted `app/static` at `/static`, wired `page_router`, added `Content-Security-Policy`, `X-Content-Type-Options`, and `Referrer-Policy` headers
+- [x] `app/templates/` & `app/static/` — Clean ATS UI (`base.html`, `landing.html` (public info page at `/`), `login.html`, `dashboard.html`, `jobs.html`, `candidates.html`, `candidate_detail.html`, `404.html`, `app.css`, `landing.css`, `api.js`, `login.js`, `dashboard.js`, `jobs.js`, `candidates.js`, `candidate_detail.js`) with zero inline styles/scripts and DOM-safe quote highlighting
+- [x] `scripts/seed_demo.py` — Idempotent synthetic demo seed (3 jobs, 5 synthetic PDFs including duplicate pair + verified/unverified quote demo; refuses `APP_ENV=production`)
+- [x] `tests/test_pages_and_seed.py` — Verified auth redirects, `?next=` control-char/backslash protection, CSP/security headers, `404`, XSS escaping, and idempotent seed
+- [x] `README.md` — Prerequisites, clean-clone setup, Google SSO guide, architecture/DB overview, AI tool disclosure, and known v1 limitations
 
 ---
 
@@ -95,3 +94,30 @@ This document tracks the build of **CandidateHub** step by step. Each step is co
 - [x] `.env.example` — Empty Google keys (real emails stay in `.env` only)
 - [x] `tests/test_google_sso.py` — Hidden when unconfigured, PKCE, allowlist, existing users, rejected claims, forged state, cancel
 - **Step 7 UI note:** Show "Sign in with Google" on `/login` only when `is_google_sso_enabled`, and show a message for each `?error=` value (`not_authorized`, `google_state`, `google_invalid`, `google_cancelled`, `google_failed`, `google_unavailable`).
+
+---
+
+## Step 9 — Security Hardening, Dark Mode & Cleanup [DONE]
+**Goal:** Close the gaps found in the end-to-end audit and polish the UI.
+
+- [x] `app/auth.py` & `app/routers/auth_routes.py` — `LoginAttemptLimiter` (5 failures per email / 20 per IP in 15 minutes -> `429` + `Retry-After`); tokens carry a `jti`, logout stores it in `revoked_tokens`
+- [x] `app/services/pdf_parser.py` — `MAX_PDF_PAGES = 5`
+- [x] `app/services/llm.py` — Prompt rule 0 (resume text is untrusted data), `"""` stripped from resume text, non-JSON `200` replies -> clean `502`
+- [x] `app/services/matching.py` — `add_reciprocal_warnings()`, `remove_warnings_pointing_to()` (two-sided duplicate warnings), `find_ai_instructions()` (hidden-instruction banner), `verified_strengths()`
+- [x] `app/templates/_theme_toggle.html`, `app/static/js/theme.js`, `app/static/css/app.css` — Light/dark theme from the `ch_theme` cookie (no flash), toggle on every page; animated login background
+- [x] `requirements-dev.txt` (test tools split out), `.gitattributes` (LF line endings)
+- [x] Tests in `tests/test_auth.py`, `tests/test_pdf_and_matching.py`, `tests/test_human_review.py`, `tests/test_pages_and_seed.py`
+
+---
+
+## Step 10 — Online Deployment (Google Cloud Run + Supabase) [DONE, live test pending]
+**Goal:** Run the same app online with data kept outside the container.
+
+- [x] `app/services/storage.py` — `save_pdf()`, `read_pdf()`, `delete_pdf()`, `storage_ok()`: local `UPLOAD_DIR`, or a private Supabase Storage bucket when `SUPABASE_URL` + `SUPABASE_SECRET_KEY` are set
+- [x] `app/config.py` & `app/database.py` — Supabase `postgres://` URLs use `psycopg` 3; `pool_pre_ping`; pooler-safe prepared statements; row level security enabled on Postgres tables; `BEHIND_PROXY`
+- [x] `app/routers/auth_routes.py` — Behind a proxy, the lockout uses the proxy-appended (last) `X-Forwarded-For` entry
+- [x] `app/services/llm.py` & `app/services/pdf_parser.py` — Values longer than their column are dropped/shortened (Postgres enforces lengths)
+- [x] `Dockerfile`, `.dockerignore`, `.gcloudignore` — Single-worker image; secrets and local data never uploaded
+- [x] `README.md` — "Deploy Online (Google Cloud Run + Supabase)" steps
+- [ ] First deploy: `/health` reports `ok` for database and storage, and one fake resume uploads and downloads
+

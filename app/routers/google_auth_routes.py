@@ -161,7 +161,7 @@ def google_callback(
             db.refresh(user)
             logger.info("Created HR user id=%s via Google sign-in", user.id)
 
-    response = RedirectResponse("/", status_code=status.HTTP_303_SEE_OTHER)
+    response = RedirectResponse("/dashboard", status_code=status.HTTP_303_SEE_OTHER)
     response.delete_cookie(STATE_COOKIE, path=STATE_COOKIE_PATH)
     set_session_cookie(response, create_access_token(user.id, user.email))
     return response

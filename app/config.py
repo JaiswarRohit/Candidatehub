@@ -43,6 +43,14 @@ class Settings:
     google_client_id: str = ""
     google_client_secret: str = ""
     google_allowed_emails: frozenset[str] = frozenset()
+    supabase_url: str = ""
+    supabase_secret_key: str = ""
+    supabase_bucket: str = "resumes"
+    behind_proxy: bool = False
+
+    @property
+    def uses_supabase_storage(self) -> bool:
+        return bool(self.supabase_url and self.supabase_secret_key)
 
     @property
     def is_google_sso_enabled(self) -> bool:
@@ -81,6 +89,10 @@ def get_settings() -> Settings:
         rel = raw_db_url.removeprefix("sqlite:///./")
         abs_db = (ROOT_DIR / rel).resolve()
         raw_db_url = f"sqlite:///{abs_db.as_posix()}"
+    # Supabase hands out postgres:// or postgresql:// URLs; use the installed psycopg 3 driver for both.
+    for prefix in ("postgres://", "postgresql://"):
+        if raw_db_url.startswith(prefix):
+            raw_db_url = "postgresql+psycopg://" + raw_db_url.removeprefix(prefix)
 
     return Settings(
         app_env=os.getenv("APP_ENV", "development").strip(),
@@ -103,4 +115,8 @@ def get_settings() -> Settings:
         google_allowed_emails=frozenset(
             e.strip().lower() for e in os.getenv("GOOGLE_ALLOWED_EMAILS", "").split(",") if e.strip()
         ),
+        supabase_url=os.getenv("SUPABASE_URL", "").strip().rstrip("/"),
+        supabase_secret_key=os.getenv("SUPABASE_SECRET_KEY", "").strip(),
+        supabase_bucket=os.getenv("SUPABASE_BUCKET", "resumes").strip() or "resumes",
+        behind_proxy=os.getenv("BEHIND_PROXY", "false").strip().lower() in {"1", "true", "yes"},
     )

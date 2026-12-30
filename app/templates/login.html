@@ -1,0 +1,87 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="{{ 'dark' if request.cookies.get('ch_theme') == 'dark' else 'light' }}">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Sign In — CandidateHub</title>
+  <link rel="stylesheet" href="/static/css/app.css" />
+</head>
+<body class="login-page">
+  {% set theme_btn_class = "login-theme" %}{% include "_theme_toggle.html" %}
+  <div class="login-bg" aria-hidden="true">
+    <span class="bg-glow g1"></span><span class="bg-glow g2"></span><span class="bg-glow g3"></span>
+    {% for n in range(1, 8) %}<span class="float-doc d{{ n }}"><i></i><i></i><i class="hl"></i><i></i><i></i><b></b></span>{% endfor %}
+  </div>
+  <main class="login-shell">
+    <aside class="login-hero" aria-hidden="true">
+      <div class="brand">
+        <span class="brand-mark">CH</span>
+        <span class="brand-name">CandidateHub</span>
+      </div>
+      <p class="login-pitch">Read every resume with the evidence beside it.</p>
+      <ul class="login-points">
+        <li class="pt-jobs">Set the skills each opening needs</li>
+        <li class="pt-dash">See which skills a resume proves, with the quote</li>
+        <li class="pt-cand">You decide. The AI never rejects anyone</li>
+      </ul>
+    </aside>
+    <section class="card login-card" id="loginCard" data-next="{{ next_url }}">
+      <h1>Sign in to CandidateHub</h1>
+      <p class="muted mb-12">For authorized HR reviewers only.</p>
+
+      {% if error_message %}
+      <div class="alert alert-err" role="alert">{{ error_message }}</div>
+      {% endif %}
+
+      <div class="alert alert-err hidden" id="loginErrorAlert" role="alert"></div>
+
+      {% if google_sso_enabled %}
+      <a href="/api/auth/google/login" class="btn btn-google">
+        <span class="google-g">G</span>
+        <span>Sign in with Google</span>
+      </a>
+      <div class="divider">or sign in with email</div>
+      {% endif %}
+
+      <form id="loginForm">
+        <div class="field">
+          <label for="loginEmail">HR Email</label>
+          <input id="loginEmail" name="email" type="email" required autocomplete="email" placeholder="hr@candidatehub.local" />
+        </div>
+        <div class="field">
+          <label for="loginPassword">Password</label>
+          <input id="loginPassword" name="password" type="password" required autocomplete="current-password" />
+        </div>
+        <button type="submit" class="btn btn-primary btn-full" id="loginSubmitBtn">Sign In</button>
+      </form>
+
+      {% if allow_bootstrap %}
+      <div class="divider">first-time setup</div>
+      <div class="row-between mb-8">
+        <span class="muted small">{% if not has_users %}No HR users exist yet. Create the first account:{% else %}Self-registration is enabled:{% endif %}</span>
+        <button type="button" class="btn btn-sm" id="toggleBootstrapBtn">Create HR Account</button>
+      </div>
+      <form id="bootstrapForm" class="hidden">
+        <div class="field">
+          <label for="regName">Full Name</label>
+          <input id="regName" type="text" required minlength="2" maxlength="150" placeholder="Alex Morgan" />
+        </div>
+        <div class="field">
+          <label for="regEmail">HR Email</label>
+          <input id="regEmail" type="email" required maxlength="255" placeholder="hr@candidatehub.local" />
+        </div>
+        <div class="field">
+          <label for="regPassword">Password (8-72 bytes)</label>
+          <input id="regPassword" type="password" required minlength="8" maxlength="72" />
+        </div>
+        <button type="submit" class="btn btn-primary btn-full" id="bootstrapSubmitBtn">Create Account &amp; Sign In</button>
+      </form>
+      {% endif %}
+    </section>
+  </main>
+
+  <script src="/static/js/theme.js"></script>
+  <script src="/static/js/api.js"></script>
+  <script src="/static/js/login.js"></script>
+</body>
+</html>

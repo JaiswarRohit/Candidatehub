@@ -1,0 +1,250 @@
+{% extends "base.html" %}
+{% block title %}{{ candidate.full_name or candidate.original_filename }} — CandidateHub{% endblock %}
+
+{% block content %}
+<div class="row-between">
+  <div>
+    <div class="muted small">
+      <a href="/candidates">Candidates</a> / {{ candidate.job.title }} / Candidate #{{ candidate.id }}
+    </div>
+    <h1 id="candidateHeadingName">{{ candidate.full_name or candidate.original_filename }}</h1>
+    <div class="muted small">
+      <span id="candidateHeaderMeta"></span> ·
+      <span id="humanCorrectedBadge" class="badge {% if candidate.human_corrected %}b-blue{% else %}b-slate{% endif %}">
+        {% if candidate.human_corrected %}Human Corrected{% else %}AI Extracted{% endif %}
+      </span>
+    </div>
+  </div>
+  <div class="row-gap">
+    <label for="statusSelect">Application Status:</label>
+    <select id="statusSelect" class="select-inline">
+      <option value="New">New</option>
+      <option value="In Review">In Review</option>
+      <option value="Shortlisted">Shortlisted</option>
+      <option value="Interview">Interview</option>
+      <option value="On Hold">On Hold</option>
+      <option value="Archived">Archived</option>
+    </select>
+    <button type="button" class="btn btn-primary btn-sm" id="updateStatusBtn">Update Status</button>
+    <span class="toast-note hidden" id="statusToast">Saved</span>
+    <button type="button" class="btn btn-sm btn-danger" id="deleteCandidateBtn">Delete candidate</button>
+  </div>
+</div>
+
+<div class="alert alert-err hidden" id="detailErrorAlert"></div>
+
+<div class="alert alert-warn hidden" id="duplicateBanner">
+  <div>
+    <strong>Possible Duplicate Resumes Detected:</strong>
+    <ul class="dup-list" id="duplicateList"></ul>
+  </div>
+  <button type="button" class="btn btn-sm" id="dismissDuplicatesBtn">Dismiss Warning</button>
+</div>
+
+{% if candidate.suspicious_instructions %}
+<div class="alert alert-err" role="alert" id="aiInstructionBanner">
+  <div>
+    <strong>This resume contains text that looks like instructions to the AI.</strong>
+    It may be hidden in the PDF (for example white or tiny text). The AI is told to ignore such text, but check the original PDF before trusting this evaluation.
+    <ul class="dup-list">
+      {% for phrase in candidate.suspicious_instructions %}<li>"{{ phrase }}"</li>{% endfor %}
+    </ul>
+  </div>
+</div>
+{% endif %}
+
+<div class="grid-2">
+  <div>
+    <section class="card">
+      <div class="row-between mb-8">
+        <h3>Extracted Candidate Profile</h3>
+        <button type="button" class="btn btn-sm btn-primary" id="saveProfileBtn">Save Profile Corrections</button>
+      </div>
+      <div class="form-grid">
+        <div>
+          <label for="editFullName">Full Name</label>
+          <input id="editFullName" type="text" maxlength="200" />
+        </div>
+        <div>
+          <label for="editEmail">Email</label>
+          <input id="editEmail" type="email" maxlength="255" />
+        </div>
+        <div>
+          <label for="editPhone">Phone</label>
+          <input id="editPhone" type="text" maxlength="60" />
+        </div>
+        <div>
+          <label for="editLocation">Location</label>
+          <input id="editLocation" type="text" maxlength="150" />
+        </div>
+        <div>
+          <label for="editExpYears">Experience (Years)</label>
+          <input id="editExpYears" type="number" step="0.5" min="0" max="60" />
+        </div>
+      </div>
+      <div class="mt-8">
+        <label for="editSkills">Extracted Skills (comma-separated)</label>
+        <input id="editSkills" type="text" />
+      </div>
+      <div class="mt-8">
+        <label for="editLinks">Links (comma-separated http/https URLs)</label>
+        <input id="editLinks" type="text" placeholder="https://github.com/..." />
+        <div class="link-list mt-6" id="renderedLinks"></div>
+      </div>
+
+      <div class="split-2 mt-12">
+        <div>
+          <h4>Work Experience</h4>
+          <div id="experienceList"></div>
+        </div>
+        <div>
+          <h4>Education</h4>
+          <div id="educationList"></div>
+        </div>
+      </div>
+      <div class="toast-note hidden mt-6" id="profileToast">Profile corrections saved.</div>
+    </section>
+
+    <section class="card">
+      <div class="row-between mb-8">
+        <div>
+          <h3>Advisory Skill Coverage &amp; Evidence Matrix</h3>
+          <div class="muted small">Calculated deterministically from matched vs. missing job skills</div>
+        </div>
+        <span class="badge badge-lg b-blue" id="coveragePctBadge">-</span>
+      </div>
+      <div class="formula-box">
+        <div><strong>Formula:</strong> <span class="mono" id="coverageFormulaText">-</span></div>
+        <div class="muted small mt-6" id="experienceFitText">-</div>
+      </div>
+
+      <table>
+        <thead>
+          <tr>
+            <th>Skill</th>
+            <th>Status</th>
+            <th>Resume Evidence &amp; Verification</th>
+            <th>Action</th>
+          </tr>
+        </thead>
+        <tbody id="skillMatrixBody"></tbody>
+      </table>
+
+      <div class="override-panel hidden" id="overridePanel">
+        <div class="row-between mb-8">
+          <strong id="overrideTitle">Override Skill</strong>
+          <button type="button" class="btn btn-sm" id="cancelOverrideBtn">Cancel</button>
+        </div>
+        <div class="form-grid">
+          <div>
+            <label for="overrideStatus">Override Decision</label>
+            <select id="overrideStatus">
+              <option value="overridden_matched">Matched (Human Verified)</option>
+              <option value="overridden_missing">Missing (Human Verified)</option>
+            </select>
+          </div>
+          <div>
+            <label for="overrideQuote">Evidence Quote (optional)</label>
+            <input id="overrideQuote" type="text" maxlength="500" placeholder="Verbatim snippet from resume..." />
+          </div>
+        </div>
+        <div class="mt-8">
+          <label for="overrideNote">Reviewer Note (optional)</label>
+          <input id="overrideNote" type="text" maxlength="500" placeholder="Reason for override..." />
+        </div>
+        <div class="mt-8">
+          <button type="button" class="btn btn-primary btn-sm" id="saveOverrideBtn">Save Skill Override</button>
+        </div>
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="row-between mb-8">
+        <div>
+          <h3>Evaluation Summary <span class="badge b-slate" id="evalSourceBadge">AI-Generated</span></h3>
+          <div class="muted small">Decision support summary grounded in resume text (no automated hiring decisions)</div>
+        </div>
+        <button type="button" class="btn btn-sm" id="reEvaluateBtn">Re-evaluate with Gemini</button>
+      </div>
+      <p class="mb-12" id="evaluationSummaryText"></p>
+
+      <div class="split-2 mb-12">
+        <div>
+          <h4>Strengths (Evidence-Backed)</h4>
+          <div id="strengthsList"></div>
+        </div>
+        <div>
+          <h4>Missing Requirements / Gaps</h4>
+          <div id="gapsList"></div>
+        </div>
+      </div>
+
+      <h4>Role-Specific Interview Questions (Advisory)</h4>
+      <div class="mb-12" id="questionsList"></div>
+
+      <div>
+        <label for="hrNotesInput">Private HR Review Notes</label>
+        <textarea id="hrNotesInput" rows="3" maxlength="10000" placeholder="Add review observations or interview takeaways..."></textarea>
+        <div class="row-gap mt-8">
+          <button type="button" class="btn btn-primary btn-sm" id="saveNotesBtn">Save HR Notes</button>
+          <span class="toast-note hidden" id="notesToast">HR notes saved.</span>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <div>
+    <section class="card">
+      <div class="row-between mb-8">
+        <h3>Source Resume</h3>
+        <div class="row-gap">
+          <button type="button" class="btn btn-sm btn-primary" id="tabTextBtn">Extracted Text</button>
+          <button type="button" class="btn btn-sm" id="tabPdfBtn">Original PDF</button>
+        </div>
+      </div>
+
+      <div id="textPane">
+        <p class="muted small mb-8">Verified quotes from the evaluation are highlighted below:</p>
+        <div class="resume-box" id="resumeTextBox"></div>
+      </div>
+
+      <div id="pdfPane" class="hidden">
+        <div class="row-gap pdf-actions">
+          <button type="button" class="btn btn-sm" id="pdfFullscreenBtn">Full screen</button>
+          <a class="btn btn-sm" href="/api/candidates/{{ candidate.id }}/pdf" target="_blank" rel="noopener noreferrer">Open in new tab</a>
+        </div>
+        <iframe
+          class="pdf-iframe"
+          id="pdfIframe"
+          src="/api/candidates/{{ candidate.id }}/pdf"
+          title="Original Resume PDF">
+        </iframe>
+      </div>
+    </section>
+
+    <section class="card">
+      <h3>Audit History</h3>
+      <div class="small" id="auditLogList"></div>
+    </section>
+  </div>
+</div>
+
+<div class="pdf-viewer hidden" id="pdfViewer" role="dialog" aria-modal="true" aria-labelledby="pdfViewerTitle">
+  <div class="pdf-viewer-bar">
+    <button type="button" class="icon-btn" id="pdfViewerCloseBtn" aria-label="Close viewer">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6.4 5 12 10.6 17.6 5 19 6.4 13.4 12l5.6 5.6-1.4 1.4-5.6-5.6L6.4 19 5 17.6 10.6 12 5 6.4z" /></svg>
+    </button>
+    <span class="pdf-viewer-badge" aria-hidden="true">PDF</span>
+    <span class="pdf-viewer-title" id="pdfViewerTitle">{{ candidate.original_filename }}</span>
+    <a class="btn btn-sm btn-ghost" href="/api/candidates/{{ candidate.id }}/pdf" download="{{ candidate.original_filename }}">Download</a>
+    <a class="btn btn-sm btn-ghost" href="/api/candidates/{{ candidate.id }}/pdf" target="_blank" rel="noopener noreferrer">Open in new tab</a>
+  </div>
+  <iframe class="pdf-viewer-frame" id="pdfViewerFrame" title="Resume PDF, large view"></iframe>
+</div>
+
+<script type="application/json" id="candidate-data">{{ candidate_data|tojson }}</script>
+{% endblock %}
+
+{% block scripts %}
+<script src="/static/js/candidate_detail.js"></script>
+{% endblock %}

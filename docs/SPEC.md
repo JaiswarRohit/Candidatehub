@@ -14,7 +14,7 @@
 | :--- | :--- |
 | HR login & dashboard | `app/auth.py`, `app/routers/auth_routes.py`, `dashboard.html` |
 | Create & manage job openings | `Job` model, `app/routers/job_routes.py`, `jobs.html` |
-| PDF resume upload | `POST /api/candidates/upload`, `app/services/pdf_parser.py` |
+| PDF resume upload | `POST /api/candidates/upload`, `app/services/pdf_parser.py` (validation, 5-page limit), `app/services/storage.py` (local folder or private Supabase bucket) |
 | Extract candidate details (name, contact, experience, skills) | `app/services/llm.py` (`analyze_resume`) + Pydantic schema validation |
 | Compare skills & show matched/missing with evidence | `app/services/matching.py` + `verify_evidence_quotes()` |
 | Display candidate profiles & application status | `Candidate` model (`New`, `In Review`, `Shortlisted`, `Interview`, `On Hold`, `Archived`), `candidate_detail.html` |
@@ -22,12 +22,13 @@
 | Readable evaluation summary with evidence | `Evaluation.summary` + `Evaluation.strengths_json` / `gaps_json` |
 | **[Bonus / Acceptance]** HR review & correction of extracted fields and matches | `PATCH /api/candidates/{id}` + `PATCH /api/candidates/{id}/evaluation` |
 | **[Bonus]** Role-specific interview questions | `Evaluation.interview_questions_json` |
-| **[Bonus]** Detect likely duplicate resumes | `detect_likely_duplicates()` (file hash, text hash, email/phone, name) |
+| **[Bonus]** Detect likely duplicate resumes | `detect_likely_duplicates()` (file hash, text hash, email/phone, name), kept on both candidates via `add_reciprocal_warnings()` / `remove_warnings_pointing_to()` |
+| Prompt-injection visibility | `find_ai_instructions()` flags hidden AI instructions in resume text; red banner on `candidate_detail.html` |
 | **[Bonus]** Transparent, configurable skills-match percentage | Deterministic formula using per-job `required_weight` / `preferred_weight` |
 
 ---
 
-## 3. Database Schema (SQLite + SQLAlchemy)
+## 3. Database Schema (SQLAlchemy: SQLite locally, PostgreSQL / Supabase online)
 
 ### `users`
 - `id` (PK, integer)
@@ -66,7 +67,7 @@
 - `extracted_skills_json` (JSON list of strings)
 - `raw_resume_text` (text)
 - `original_filename` (string)
-- `stored_pdf_path` (string, UUID-named relative file inside `UPLOAD_DIR`)
+- `stored_pdf_path` (string, UUID name `<32 hex>.pdf` inside `UPLOAD_DIR` or the private Supabase bucket)
 - `file_sha256` (string, indexed)
 - `text_sha256` (string, indexed)
 - `application_status` (string: `New`, `In Review`, `Shortlisted`, `Interview`, `On Hold`, `Archived`)
@@ -101,6 +102,10 @@
 - `action` (string: `created` | `updated_fields` | `overrode_skills` | `changed_status` | `re_evaluated`)
 - `details` (text)
 - `created_at` (datetime UTC)
+
+### `revoked_tokens`
+- `jti` (PK, string: the signed-out session's token ID)
+- `expires_at` (datetime UTC, indexed; rows past this time are deleted on the next logout)
 
 ---
 

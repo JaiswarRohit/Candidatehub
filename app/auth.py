@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+import secrets
+import threading
+import time
+from collections import deque
 from datetime import datetime, timedelta, timezone
 from functools import lru_cache
 
@@ -12,7 +16,7 @@ from sqlalchemy.orm import Session
 
 from app.config import get_settings
 from app.database import get_db
-from app.models import User
+from app.models import RevokedToken, User
 
 COOKIE_NAME = "candidatehub_session"
 JWT_ALGORITHM = "HS256"
@@ -53,6 +57,7 @@ def create_access_token(user_id: int, email: str) -> str:
         "email": email,
         "iat": now,
         "exp": now + timedelta(hours=settings.access_token_expire_hours),
+        "jti": secrets.token_hex(16),  # lets logout revoke exactly this session
     }
     return jwt.encode(payload, settings.app_secret_key, algorithm=JWT_ALGORITHM)
 
@@ -65,7 +70,7 @@ def decode_access_token(token: str) -> dict | None:
             token,
             settings.app_secret_key,
             algorithms=[JWT_ALGORITHM],
-            options={"require": ["exp", "sub"]},
+            options={"require": ["exp", "sub", "jti"]},
         )
     except jwt.PyJWTError:
         return None
@@ -90,7 +95,7 @@ def clear_session_cookie(response: Response) -> None:
     response.delete_cookie(key=COOKIE_NAME, path="/")
 
 
-def _extract_candidate_tokens(request: Request) -> list[str]:
+def extract_session_tokens(request: Request) -> list[str]:
     """Collect candidate tokens from cookie and Authorization Bearer header."""
     tokens: list[str] = []
     cookie_token = request.cookies.get(COOKIE_NAME)
@@ -107,7 +112,7 @@ def _extract_candidate_tokens(request: Request) -> list[str]:
 
 def get_current_user_optional(request: Request, db: Session = Depends(get_db)) -> User | None:
     """Return the authenticated User if a valid cookie or Bearer token exists."""
-    for token in _extract_candidate_tokens(request):
+    for token in extract_session_tokens(request):
         payload = decode_access_token(token)
         if not payload:
             continue
@@ -115,6 +120,8 @@ def get_current_user_optional(request: Request, db: Session = Depends(get_db)) -
             user_id = int(payload["sub"])
         except (KeyError, TypeError, ValueError):
             continue
+        if db.get(RevokedToken, str(payload["jti"])) is not None:
+            continue  # signed out
         user = db.get(User, user_id)
         if user is not None:
             return user
@@ -129,3 +136,47 @@ def get_current_user(user: User | None = Depends(get_current_user_optional)) -> 
             detail="Authentication required. Please log in.",
         )
     return user
+
+
+class LoginAttemptLimiter:
+    """Blocks sign-in after too many failures per email or per client IP within a sliding window."""
+
+    # shortcut: counts live in this process's memory and assume one server process seeing real client IPs;
+    # with several workers or a reverse proxy, move them to the DB/Redis and read the forwarded IP.
+
+    def __init__(self, max_per_email: int = 5, max_per_ip: int = 20, window_seconds: int = 900) -> None:
+        self.limits = {"email": max_per_email, "ip": max_per_ip}
+        self.window = window_seconds
+        self._failures: dict[str, deque[float]] = {}
+        self._lock = threading.Lock()
+
+    def _recent(self, key: str, now: float) -> deque[float]:
+        hits = self._failures.get(key, deque())
+        while hits and now - hits[0] > self.window:
+            hits.popleft()
+        if not hits:
+            self._failures.pop(key, None)
+        return hits
+
+    def retry_after(self, email: str, ip: str) -> int:
+        """Seconds until this email/IP may try again; 0 means allowed now."""
+        now = time.monotonic()
+        with self._lock:
+            for kind, value in (("email", email), ("ip", ip)):
+                hits = self._recent(f"{kind}:{value}", now)
+                if len(hits) >= self.limits[kind]:
+                    return int(self.window - (now - hits[0])) + 1
+        return 0
+
+    def record_failure(self, email: str, ip: str) -> None:
+        now = time.monotonic()
+        with self._lock:
+            if len(self._failures) > 10_000:  # drop stale keys so random emails cannot grow memory forever
+                for key in list(self._failures):
+                    self._recent(key, now)
+            for key in (f"email:{email}", f"ip:{ip}"):
+                self._failures.setdefault(key, deque()).append(now)
+
+    def reset_email(self, email: str) -> None:
+        with self._lock:
+            self._failures.pop(f"email:{email}", None)

@@ -1,0 +1,13 @@
+{% extends "base.html" %}
+{% block title %}Not Found — CandidateHub{% endblock %}
+
+{% block content %}
+<section class="card empty-state">
+  <h1>404 — Not Found</h1>
+  <p class="muted">{{ message or "The requested record does not exist." }}</p>
+  <div class="mt-12">
+    <a href="/candidates" class="btn btn-primary">Back to Candidates</a>
+    <a href="/dashboard" class="btn">Dashboard</a>
+  </div>
+</section>
+{% endblock %}

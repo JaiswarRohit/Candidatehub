@@ -1,0 +1,8 @@
+# Store text with LF line endings on every OS (stops CRLF/LF warnings and noisy diffs on Windows).
+* text=auto eol=lf
+
+# Never touch binary files.
+*.png binary
+*.jpg binary
+*.pdf binary
+*.db binary

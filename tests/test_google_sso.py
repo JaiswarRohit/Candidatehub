@@ -82,7 +82,7 @@ def test_login_redirect_uses_state_and_pkce(sso):
 
 def test_allowlisted_email_becomes_hr_user_once(sso, client):
     resp, _ = sso()
-    assert resp.status_code == 303 and resp.headers["location"] == "/"
+    assert resp.status_code == 303 and resp.headers["location"] == "/dashboard"
     assert COOKIE_NAME in resp.cookies
     me = client.get("/api/auth/me").json()
     assert me["email"] == ALLOWED and me["full_name"] == "Hr Lead"
@@ -93,7 +93,7 @@ def test_allowlisted_email_becomes_hr_user_once(sso, client):
 
 
 def test_unknown_google_account_is_rejected_and_not_created(sso, client):
-    resp, _ = sso({"email": "stranger@gmail.com"})
+    resp, _ = sso({"email": "stranger@example.test"})
     assert resp.headers["location"] == "/login?error=not_authorized"
     assert COOKIE_NAME not in resp.cookies
     assert _user_count(client) == 0
@@ -106,7 +106,7 @@ def test_existing_hr_user_can_use_google_without_allowlist(sso, client):
     )
     client.cookies.clear()
     resp, _ = sso({"email": "Pat@CandidateHub.test"})
-    assert resp.headers["location"] == "/"
+    assert resp.headers["location"] == "/dashboard"
     assert client.get("/api/auth/me").json()["email"] == "pat@candidatehub.test"
     assert _user_count(client) == 1
 

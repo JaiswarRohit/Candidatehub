@@ -1,0 +1,309 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="{{ 'dark' if request.cookies.get('ch_theme') == 'dark' else 'light' }}">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>CandidateHub — AI-assisted resume review for HR teams</title>
+  <meta name="description" content="CandidateHub reads PDF resumes, matches them to your job's skills, and shows the resume sentence behind every match. HR makes every decision." />
+  <link rel="stylesheet" href="/static/css/landing.css" />
+</head>
+{#- Public page: static content only. Screenshots and numbers come from the fake seed_demo data, never the real DB. -#}
+{% set cta_href = "/dashboard" if signed_in else "/login" %}
+{% set cta_short = "Go to dashboard" if signed_in else "Sign in" %}
+<body class="landing">
+  <a class="skip-link" href="#main">Skip to content</a>
+
+  <header class="lp-top">
+    <a class="lp-brand" href="/"><span class="lp-mark" aria-hidden="true">CH</span>CandidateHub</a>
+    <nav aria-label="Page sections">
+      <a href="#why">Why</a>
+      <a href="#tour">Product tour</a>
+      <a href="#numbers">How the numbers work</a>
+      <a href="#how">How it works</a>
+      <a href="#faq">FAQ</a>
+    </nav>
+    <div class="right">
+      {% include "_theme_toggle.html" %}
+      <a class="lp-btn lp-btn-primary" href="{{ cta_href }}">{{ cta_short }}</a>
+    </div>
+  </header>
+
+  <main id="main">
+    <div class="hero">
+      <div>
+        <span class="eyebrow-chip seq seq-1"><span class="dot" aria-hidden="true"></span>AI-assisted resume review for HR teams</span>
+        <h1 class="disp seq seq-2">Screen resumes with the proof beside every skill.</h1>
+        <p class="sub seq seq-3">CandidateHub reads each PDF resume, compares it with the skills your job needs, and shows the exact sentence behind every match. The app checks every quote against the resume, so nothing is made up. Your HR team makes every decision.</p>
+        <div class="actions seq seq-4">
+          <a class="lp-btn lp-btn-primary lp-btn-lg" href="{{ cta_href }}">{{ "Go to dashboard" if signed_in else "Sign in to CandidateHub" }} <span class="arrow" aria-hidden="true">›</span></a>
+          <a class="lp-btn lp-btn-lg" href="#tour">Take the product tour</a>
+        </div>
+        <ul class="trust seq seq-5">
+          <li>No automatic rejections</li>
+          <li>Only signed-in HR can see candidates</li>
+          <li>Every edit is recorded</li>
+        </ul>
+      </div>
+
+      <div class="hero-visual">
+        <div class="evidence" role="img" aria-label="Example review: Python and Git verified in the resume, SQL quote not found, Docker missing, skill coverage 68.8 percent">
+          <div class="ev-head"><strong>Backend Python Engineer</strong><span>Example candidate</span></div>
+          <div class="ev-row">
+            <div class="ev-skill">Python<small>required</small></div>
+            <div class="ev-quote">"<mark>Built REST APIs in Python and FastAPI</mark> serving billing workflows"</div>
+            <span class="lp-badge b-ok">Verified in resume</span>
+          </div>
+          <div class="ev-row">
+            <div class="ev-skill">Git<small>required</small></div>
+            <div class="ev-quote">"automated CI checks using <mark>Git pull-request workflows</mark>"</div>
+            <span class="lp-badge b-ok">Verified in resume</span>
+          </div>
+          <div class="ev-row">
+            <div class="ev-skill">SQL<small>required</small></div>
+            <div class="ev-quote">"Proficient with relational SQL databases" — not found in the PDF</div>
+            <span class="lp-badge b-warn">Unverified quote</span>
+          </div>
+          <div class="ev-row">
+            <div class="ev-skill">Docker<small>preferred</small></div>
+            <div class="ev-quote">Not mentioned in the resume</div>
+            <span class="lp-badge b-miss">Missing</span>
+          </div>
+          <div class="ev-foot">
+            <span>Skill coverage</span>
+            <span class="ev-meter"><i></i></span>
+            <strong>68.8%</strong>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <section class="block" id="why">
+      <h2 class="disp reveal">Why CandidateHub</h2>
+      <p class="lead reveal">Reading resumes by hand is slow, and most AI screening tools give a score without saying why. CandidateHub keeps the speed of AI and adds the one thing HR needs to trust it: proof you can check.</p>
+      <div class="compare">
+        <div class="panel before reveal">
+          <h3>Screening without CandidateHub</h3>
+          <ul>
+            <li>Every resume read line by line, for every opening</li>
+            <li>AI tools give a score but hide the reasons</li>
+            <li>Made-up or exaggerated AI answers are hard to spot</li>
+            <li>The same person applying twice goes unnoticed</li>
+            <li>No record of who changed what</li>
+          </ul>
+        </div>
+        <div class="panel after reveal">
+          <h3>Screening with CandidateHub</h3>
+          <ul>
+            <li>Name, contact, experience and skills pulled out for you</li>
+            <li>Each skill shows the exact resume sentence behind it</li>
+            <li>The app flags any quote it cannot find in the PDF</li>
+            <li>Likely duplicates are flagged on both candidates</li>
+            <li>Every correction and status change is kept in history</li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+    <section class="block alt" id="tour">
+      <h2 class="disp reveal">Product tour</h2>
+      <p class="lead reveal">Real screens from CandidateHub, shown with fake demo data.</p>
+      <div class="tour reveal">
+        <input class="tour-radio" type="radio" name="tour" id="tour-1" checked />
+        <input class="tour-radio" type="radio" name="tour" id="tour-2" />
+        <input class="tour-radio" type="radio" name="tour" id="tour-3" />
+        <input class="tour-radio" type="radio" name="tour" id="tour-4" />
+        <div class="tabs">
+          <label for="tour-1">Dashboard</label>
+          <label for="tour-2">Evidence check</label>
+          <label for="tour-3">Candidate review</label>
+          <label for="tour-4">Job openings</label>
+        </div>
+        <div class="tour-panels">
+          <div class="tp tp-1">
+            <div class="frame"><div class="frame-bar" aria-hidden="true"><i></i><i></i><i></i><span>candidatehub / dashboard</span></div><img src="/static/img/landing-dashboard.png" alt="CandidateHub dashboard with job, candidate, review and duplicate counts and a list of recent uploads" loading="lazy" /></div>
+            <div>
+              <h3>See the whole pipeline at a glance</h3>
+              <p>Open jobs, total candidates, how many a person has reviewed, and duplicate alerts, all on one page.</p>
+              <ul><li>Status breakdown from New to Archived</li><li>Newest uploads first, never ranked by score</li><li>Coverage bar on every candidate</li></ul>
+            </div>
+          </div>
+          <div class="tp tp-2">
+            <div class="frame"><div class="frame-bar" aria-hidden="true"><i></i><i></i><i></i><span>candidatehub / candidate / evidence</span></div><img src="/static/img/landing-evidence.png" alt="Skill evidence table showing verified quotes, one unverified quote and one missing skill, with the coverage formula" loading="lazy" /></div>
+            <div>
+              <h3>Every match comes with proof</h3>
+              <p>Each skill shows the sentence the AI used. The app checks that sentence against the PDF and marks it verified or unverified.</p>
+              <ul><li>"Unverified quote" warns you before you trust a match</li><li>The coverage formula is printed in full</li><li>Override any row with your own decision and note</li></ul>
+            </div>
+          </div>
+          <div class="tp tp-3">
+            <div class="frame"><div class="frame-bar" aria-hidden="true"><i></i><i></i><i></i><span>candidatehub / candidate</span></div><img src="/static/img/landing-review.png" alt="Candidate page with editable profile fields, duplicate warning and the resume text with highlighted quotes" loading="lazy" /></div>
+            <div>
+              <h3>Review and correct in one place</h3>
+              <p>Edit any field the AI pulled out, read the resume with the quotes highlighted, or open the original PDF full screen.</p>
+              <ul><li>Duplicate warnings link straight to the other copy</li><li>Status, notes and corrections are saved with your name</li><li>Delete a candidate fully when asked to</li></ul>
+            </div>
+          </div>
+          <div class="tp tp-4">
+            <div class="frame"><div class="frame-bar" aria-hidden="true"><i></i><i></i><i></i><span>candidatehub / jobs</span></div><img src="/static/img/landing-jobs.png" alt="Job openings page with an upload form and job cards listing required and preferred skills" loading="lazy" /></div>
+            <div>
+              <h3>Set up a job in a minute</h3>
+              <p>List the required and preferred skills, the minimum experience, and how much each group counts toward coverage.</p>
+              <ul><li>Weights always add up to 100%</li><li>Open or close a role at any time</li><li>Upload resumes straight to the right job</li></ul>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="block" id="numbers">
+      <h2 class="disp reveal">How the numbers work</h2>
+      <p class="lead reveal">Coverage is plain maths you can check, not a hidden AI score. These graphs use the five fake demo resumes that come with CandidateHub.</p>
+      <div class="charts">
+        <div class="chart reveal">
+          <h3>How one coverage % is made <span class="tag">Example</span></h3>
+          <p class="note">Riya Patel for Backend Python Engineer. Required skills count 75%, preferred 25%.</p>
+          <div class="formula-bar" role="img" aria-label="Required skills give 75 of 75 points, preferred skills give 12.5 of 25 points, total 87.5 percent">
+            <div class="seg seg-req">Required 75</div>
+            <div class="seg seg-pref">+12.5</div>
+          </div>
+          <div class="legend">
+            <span><i class="bg-brand"></i>Required: 4 of 4 matched</span>
+            <span><i class="bg-teal"></i>Preferred: 1 of 2 matched</span>
+            <span><i class="bg-light"></i>Missing: Docker</span>
+          </div>
+          <div class="formula-text">4/4 × 75% + 1/2 × 25% = 87.5%</div>
+        </div>
+
+        <div class="chart reveal">
+          <h3>Coverage per candidate <span class="tag">Demo data</span></h3>
+          <p class="note">Shown in upload order. CandidateHub never sorts people by this number.</p>
+          <div class="hbars" role="img" aria-label="Coverage: Riya Patel 87.5 percent, David Kim 100, Elena Gomez 90, Marcus Reed 68.8, Riya Patel second copy 68.8">
+            <div class="hbar"><span>Riya Patel</span><span class="track"><span class="fill w875"></span></span><b>87.5%</b></div>
+            <div class="hbar"><span>David Kim</span><span class="track"><span class="fill w100"></span></span><b>100%</b></div>
+            <div class="hbar"><span>Elena Gomez</span><span class="track"><span class="fill w90"></span></span><b>90%</b></div>
+            <div class="hbar"><span>Marcus Reed</span><span class="track"><span class="fill w688"></span></span><b>68.8%</b></div>
+            <div class="hbar"><span>Riya Patel (copy)</span><span class="track"><span class="fill w688"></span></span><b>68.8%</b></div>
+          </div>
+        </div>
+
+        <div class="chart reveal">
+          <h3>Where candidates are <span class="tag">Demo data</span></h3>
+          <p class="note">HR sets every status by hand. The AI never moves anyone.</p>
+          <div class="vbars" role="img" aria-label="Status counts: New 2, In Review 1, Shortlisted 1, Interview 1, On Hold 0, Archived 0">
+            <div class="vbar"><b>2</b><span class="col h2v bg-brand"></span></div>
+            <div class="vbar"><b>1</b><span class="col h1v bg-grey"></span></div>
+            <div class="vbar"><b>1</b><span class="col h1v bg-green"></span></div>
+            <div class="vbar"><b>1</b><span class="col h1v bg-teal"></span></div>
+            <div class="vbar"><b>0</b><span class="col h0v bg-pumpkin"></span></div>
+            <div class="vbar"><b>0</b><span class="col h0v bg-muted"></span></div>
+          </div>
+          <div class="vlabels" aria-hidden="true"><span>New</span><span>In Review</span><span>Shortlisted</span><span>Interview</span><span>On Hold</span><span>Archived</span></div>
+        </div>
+
+        <div class="chart reveal">
+          <h3>Quote check on matched skills <span class="tag">Demo data</span></h3>
+          <p class="note">Every quote the AI gives is searched for in the PDF text.</p>
+          <div class="donut-wrap">
+            <svg class="donut" viewBox="0 0 100 100" role="img" aria-label="22 quotes verified, 1 quote not found in the resume">
+              <circle class="bg" cx="50" cy="50" r="40" />
+              <circle class="ok" cx="50" cy="50" r="40" transform="rotate(-90 50 50)" />
+              <circle class="warn" cx="50" cy="50" r="40" transform="rotate(-90 50 50)" />
+              <text class="big" x="50" y="49" text-anchor="middle">22/23</text>
+              <text class="small" x="50" y="62" text-anchor="middle">verified</text>
+            </svg>
+            <div class="donut-legend">
+              <div><i class="bg-green"></i><span>Found in the resume</span><b>22</b></div>
+              <div><i class="bg-pumpkin"></i><span>Not found, flagged for HR</span><b>1</b></div>
+              <div><i class="bg-light"></i><span>Skills missing (no quote)</span><b>6</b></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="block alt" id="how">
+      <h2 class="disp reveal">How it works</h2>
+      <p class="lead reveal">Three steps from a new opening to a shortlist you can explain.</p>
+      <ol class="steps" role="list">
+        <li class="step reveal"><span class="num" aria-hidden="true">1</span><h3>Create a job opening</h3><p>List the required and preferred skills, minimum experience, and how much each group counts.</p><div class="thumb"><img src="/static/img/landing-jobs.png" alt="" loading="lazy" /></div></li>
+        <li class="step reveal"><span class="num" aria-hidden="true">2</span><h3>Upload PDF resumes</h3><p>The AI pulls out name, contact, experience and skills, and matches them to the job with quotes.</p><div class="thumb"><img src="/static/img/landing-review.png" alt="" loading="lazy" /></div></li>
+        <li class="step reveal"><span class="num" aria-hidden="true">3</span><h3>Review and decide</h3><p>Check each quote, correct anything the AI got wrong, set the status and add your notes.</p><div class="thumb"><img src="/static/img/landing-evidence.png" alt="" loading="lazy" /></div></li>
+      </ol>
+    </section>
+
+    <section class="block" id="ai">
+      <h2 class="disp reveal">What the AI does, and what it never does</h2>
+      <p class="lead reveal">CandidateHub uses an AI model to read resumes. Clear limits keep people in charge.</p>
+      <div class="ai-split">
+        <div class="ai-col does reveal">
+          <h3>The AI does</h3>
+          <ul>
+            <li>Pull out name, contact, experience, education and skills</li>
+            <li>Match skills to the job and quote the resume</li>
+            <li>Write a neutral summary with strengths and gaps</li>
+            <li>Suggest 4–6 interview questions for each person</li>
+          </ul>
+        </div>
+        <div class="ai-col never reveal">
+          <h3>The AI never</h3>
+          <ul>
+            <li>Rejects, shortlists or moves a candidate</li>
+            <li>Ranks people against each other</li>
+            <li>Says "hire" or "don't hire"</li>
+            <li>Overrules a change made by HR</li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+    <section class="block alt" id="features">
+      <h2 class="disp reveal">What HR gets</h2>
+      <p class="lead reveal">Built for careful review, not for speed at any cost.</p>
+      <div class="features">
+        <div class="feat reveal"><span class="ico bg-teal" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M9 16.2 4.8 12l-1.4 1.4L9 19 21 7l-1.4-1.4z"/></svg></span><div><h3>Proof for every match</h3><p>Each matched skill links to a sentence from the resume, checked by the app.</p></div></div>
+        <div class="feat reveal"><span class="ico bg-pumpkin" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M5 9h3v10H5zm5.5-5h3v15h-3zM16 13h3v6h-3z"/></svg></span><div><h3>Coverage you can explain</h3><p>The skill % is plain maths from the job's weights, with the formula shown.</p></div></div>
+        <div class="feat reveal"><span class="ico bg-berry" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M16 1H4a2 2 0 0 0-2 2v14h2V3h12zm3 4H8a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2zm0 16H8V7h11z"/></svg></span><div><h3>Duplicate warnings</h3><p>Spots the same person applying twice by file, email, phone or name.</p></div></div>
+        <div class="feat reveal"><span class="ico bg-brand" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M20 2H4a2 2 0 0 0-2 2v18l4-4h14a2 2 0 0 0 2-2V4a2 2 0 0 0-2-2zm-7 12h-2v-2h2zm0-4h-2V6h2z"/></svg></span><div><h3>Interview questions</h3><p>4–6 questions aimed at each candidate's claims and gaps.</p></div></div>
+        <div class="feat reveal"><span class="ico bg-green" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M13 3a9 9 0 0 0-9 9H1l4 4 4-4H6a7 7 0 1 1 2.1 5l-1.4 1.4A9 9 0 1 0 13 3zm-1 5v5l4.3 2.5.7-1.2-3.5-2.1V8z"/></svg></span><div><h3>Full edit history</h3><p>Every correction and status change records who made it and when.</p></div></div>
+        <div class="feat reveal"><span class="ico bg-grey" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M18 8h-1V6a5 5 0 0 0-10 0v2H6a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V10a2 2 0 0 0-2-2zM9 6a3 3 0 0 1 6 0v2H9z"/></svg></span><div><h3>Private by default</h3><p>Only signed-in HR staff can see candidates or open their PDFs.</p></div></div>
+      </div>
+    </section>
+
+    <section class="block" id="who">
+      <h2 class="disp reveal">Who it's for</h2>
+      <p class="lead reveal">Anyone who has to read many resumes and explain their choices.</p>
+      <div class="personas">
+        <div class="persona reveal"><span class="avatar bg-brand" aria-hidden="true">HR</span><h3>HR reviewers</h3><p>Screen every applicant for an opening and keep notes, statuses and corrections in one place.</p></div>
+        <div class="persona reveal"><span class="avatar bg-teal" aria-hidden="true">HM</span><h3>Hiring managers</h3><p>See exactly which skills a candidate proved, with the sentence from their resume, before an interview.</p></div>
+        <div class="persona reveal"><span class="avatar bg-berry" aria-hidden="true">TA</span><h3>Talent leads</h3><p>Check the pipeline, spot duplicate applications, and see who changed what and when.</p></div>
+      </div>
+    </section>
+
+    <section class="block alt" id="faq">
+      <h2 class="disp reveal">Questions HR teams ask</h2>
+      <p class="lead reveal">Short answers to what people usually want to know first.</p>
+      <div class="faq">
+        <details class="reveal"><summary>Can the AI reject a candidate?</summary><p>No. The AI only extracts details and suggests matches with quotes. Every status change is made by a person and recorded with their name.</p></details>
+        <details class="reveal"><summary>How do I know the AI did not make something up?</summary><p>Every quote is searched for in the resume text. If it is not found, the skill shows "Unverified quote" so you can check it yourself.</p></details>
+        <details class="reveal"><summary>Who can see candidate data?</summary><p>Only signed-in HR users. Resumes and PDFs are never public, and this page shows no real candidate data.</p></details>
+        <details class="reveal"><summary>Which files can I upload?</summary><p>Text-based PDF resumes up to {{ max_upload_mb }} MB and 5 pages. Scanned images and password-protected PDFs are refused with a clear message.</p></details>
+        <details class="reveal"><summary>Can I sign in with Google?</summary><p>Yes, if your admin turns it on. Only approved work emails can sign in; unknown Google accounts are refused.</p></details>
+      </div>
+    </section>
+
+    <div class="promise reveal">
+      <div>
+        <h2 class="disp">The AI never rejects anyone.</h2>
+        <p>CandidateHub supports your review. It does not rank candidates or make hiring decisions; lists are sorted by upload date, and people make every call.</p>
+      </div>
+      <a class="lp-btn lp-btn-primary lp-btn-lg" href="{{ cta_href }}">{{ cta_short }} <span class="arrow" aria-hidden="true">›</span></a>
+    </div>
+  </main>
+
+  <footer class="lp-footer">
+    <span>CandidateHub — internal HR tool</span>
+    <span>Access is limited to authorized HR reviewers.</span>
+  </footer>
+  <script src="/static/js/theme.js"></script>
+</body>
+</html>

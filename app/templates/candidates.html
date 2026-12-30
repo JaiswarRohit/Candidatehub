@@ -1,0 +1,66 @@
+{% extends "base.html" %}
+{% block title %}Candidates — CandidateHub{% endblock %}
+
+{% block content %}
+<div class="row-between">
+  <div>
+    <h1>Candidates Directory</h1>
+    <div class="muted">Sorted newest first by upload date (decision support only — no automated ranking)</div>
+  </div>
+  <a href="/jobs#upload" class="btn btn-primary">Upload Resume PDF</a>
+</div>
+
+<div class="alert alert-err hidden" id="candidatesErrorAlert"></div>
+
+<section class="card">
+  <form>
+    <div class="filter-bar">
+      <div>
+        <label for="filterQuery">Search Name, Email, or Resume Text</label>
+        <input id="filterQuery" type="text" placeholder="e.g. FastAPI, PostgreSQL, Austin..." />
+      </div>
+      <div>
+        <label for="filterJobId">Job Opening</label>
+        <select id="filterJobId">
+          <option value="">All Jobs</option>
+        </select>
+      </div>
+      <div>
+        <label for="filterStatus">Application Status</label>
+        <select id="filterStatus">
+          <option value="">All Statuses</option>
+          <option value="New">New</option>
+          <option value="In Review">In Review</option>
+          <option value="Shortlisted">Shortlisted</option>
+          <option value="Interview">Interview</option>
+          <option value="On Hold">On Hold</option>
+          <option value="Archived">Archived</option>
+        </select>
+      </div>
+      <div>
+        <label for="filterSkill">Skill</label>
+        <input id="filterSkill" type="text" placeholder="e.g. Python, SQL" />
+      </div>
+      <div>
+        <button type="button" class="btn" id="clearFiltersBtn">Clear</button>
+      </div>
+    </div>
+    <div class="mt-8">
+      <label class="check-label" for="filterDuplicatesOnly">
+        <input id="filterDuplicatesOnly" type="checkbox" />
+        <span>Show likely duplicates only</span>
+      </label>
+    </div>
+  </form>
+</section>
+
+<section class="card">
+  <div id="candidatesTableWrap">
+    <p class="muted small">Loading candidates...</p>
+  </div>
+</section>
+{% endblock %}
+
+{% block scripts %}
+<script src="/static/js/candidates.js"></script>
+{% endblock %}

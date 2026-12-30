@@ -2,14 +2,18 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException, Response, status
-from sqlalchemy import func, select
+from datetime import datetime, timezone
+
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
+from sqlalchemy import delete, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.auth import (
     clear_session_cookie,
     create_access_token,
+    decode_access_token,
+    extract_session_tokens,
     get_current_user,
     get_current_user_optional,
     get_dummy_password_hash,
@@ -19,7 +23,7 @@ from app.auth import (
 )
 from app.config import get_settings
 from app.database import get_db
-from app.models import User
+from app.models import RevokedToken, User
 from app.schemas import AuthResponse, LoginRequest, RegisterRequest, UserResponse
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
@@ -73,31 +77,55 @@ def register(
     return AuthResponse(message="Account created.", user=UserResponse.model_validate(user))
 
 
+def _client_ip(request: Request) -> str:
+    """Visitor IP for the login lockout."""
+    forwarded = request.headers.get("x-forwarded-for", "")
+    if get_settings().behind_proxy and forwarded.strip():
+        # The host's proxy (Cloud Run, Render) appends the real IP last; earlier entries are visitor-supplied.
+        return forwarded.rsplit(",", 1)[-1].strip()
+    return request.client.host if request.client else "unknown"
+
+
 @router.post("/login", response_model=AuthResponse)
-def login(payload: LoginRequest, response: Response, db: Session = Depends(get_db)):
+def login(payload: LoginRequest, request: Request, response: Response, db: Session = Depends(get_db)):
     """Authenticate an HR user by email and password and issue a session cookie."""
-    user = db.scalar(select(User).where(User.email == payload.email))
-    if user is None:
-        # Run bcrypt against a dummy hash so unknown emails don't return noticeably faster.
-        verify_password(payload.password, get_dummy_password_hash())
+    limiter = request.app.state.login_limiter
+    client_ip = _client_ip(request)
+    wait = limiter.retry_after(payload.email, client_ip)
+    if wait:
+        minutes = max(1, round(wait / 60))
         raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid email or password.",
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail=f"Too many failed sign-in attempts. Try again in about {minutes} minute(s).",
+            headers={"Retry-After": str(wait)},
         )
-    if not verify_password(payload.password, user.password_hash):
+
+    user = db.scalar(select(User).where(User.email == payload.email))
+    # Unknown emails still run bcrypt against a dummy hash so they don't return noticeably faster.
+    password_ok = verify_password(payload.password, user.password_hash if user else get_dummy_password_hash())
+    if user is None or not password_ok:
+        limiter.record_failure(payload.email, client_ip)
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid email or password.",
         )
 
+    limiter.reset_email(payload.email)
     token = create_access_token(user.id, user.email)
     set_session_cookie(response, token)
     return AuthResponse(message="Signed in.", user=UserResponse.model_validate(user))
 
 
 @router.post("/logout")
-def logout(response: Response):
-    """Clear the session cookie."""
+def logout(request: Request, response: Response, db: Session = Depends(get_db)):
+    """Revoke the presented session token(s) so a copied cookie stops working, then clear the cookie."""
+    now = datetime.now(timezone.utc)
+    db.execute(delete(RevokedToken).where(RevokedToken.expires_at < now))  # expired tokens are dead anyway
+    for token in extract_session_tokens(request):
+        payload = decode_access_token(token)
+        if payload and db.get(RevokedToken, str(payload["jti"])) is None:
+            db.add(RevokedToken(jti=str(payload["jti"]), expires_at=datetime.fromtimestamp(payload["exp"], timezone.utc)))
+    db.commit()
     clear_session_cookie(response)
     return {"message": "Signed out."}
 

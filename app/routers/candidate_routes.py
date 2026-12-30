@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 from pathlib import Path
+from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile, status
-from fastapi.responses import FileResponse
+from fastapi.responses import Response
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session, joinedload
 
@@ -28,23 +29,25 @@ from app.schemas import (
 )
 from app.services.llm import LLMServiceError, analyze_resume
 from app.services.matching import (
+    add_reciprocal_warnings,
     assess_experience_fit,
     calculate_skill_coverage,
     detect_likely_duplicates,
+    find_ai_instructions,
     normalize_whitespace,
     reconcile_skill_matches,
+    remove_warnings_pointing_to,
+    verified_strengths,
     verify_evidence_quote,
 )
 from app.services.pdf_parser import (
     PDFValidationError,
     compute_file_sha256,
     compute_text_sha256,
-    delete_stored_pdf,
     extract_text_from_pdf,
-    resolve_stored_pdf,
-    save_pdf_safely,
     validate_pdf_upload,
 )
+from app.services.storage import StorageError, delete_pdf, read_pdf, save_pdf
 
 router = APIRouter(prefix="/api/candidates", tags=["candidates"])
 
@@ -120,7 +123,12 @@ def _build_candidate_detail(db: Session, candidate: Candidate) -> CandidateDetai
     audit_rows = db.execute(
         select(AuditLog, User.full_name)
         .join(User, AuditLog.user_id == User.id)
-        .where(AuditLog.entity_type == "candidate", AuditLog.entity_id == candidate.id)
+        .where(
+            AuditLog.entity_type == "candidate",
+            AuditLog.entity_id == candidate.id,
+            # SQLite may reuse a deleted candidate's id; never show the old person's history.
+            AuditLog.created_at >= candidate.created_at,
+        )
         .order_by(AuditLog.created_at.desc(), AuditLog.id.desc())
     ).all()
 
@@ -143,6 +151,7 @@ def _build_candidate_detail(db: Session, candidate: Candidate) -> CandidateDetai
         hr_notes=candidate.hr_notes,
         human_corrected=candidate.human_corrected,
         duplicate_warnings=list(candidate.duplicate_warnings_json),
+        suspicious_instructions=find_ai_instructions(candidate.raw_resume_text),
         evaluation=_evaluation_to_response(candidate.evaluation) if candidate.evaluation else None,
         audit_logs=[
             AuditLogResponse(
@@ -192,7 +201,7 @@ def get_dashboard_stats(
     db: Session = Depends(get_db),
     _current_user: User = Depends(get_current_user),
 ):
-    """Return aggregate HR dashboard counters and the 5 most recently uploaded candidates."""
+    """Return aggregate HR dashboard counters (the recent list comes from GET /api/candidates)."""
     open_jobs = db.scalar(select(func.count(Job.id)).where(Job.status == "open")) or 0
     closed_jobs = db.scalar(select(func.count(Job.id)).where(Job.status == "closed")) or 0
 
@@ -206,12 +215,6 @@ def get_dashboard_stats(
         select(func.count(Candidate.id)).where(func.json_array_length(Candidate.duplicate_warnings_json) > 0)
     ) or 0
     reviewed_count = db.scalar(select(func.count(Evaluation.id)).where(Evaluation.human_reviewed.is_(True))) or 0
-    recent = db.scalars(
-        select(Candidate)
-        .options(joinedload(Candidate.job), joinedload(Candidate.evaluation))
-        .order_by(Candidate.created_at.desc(), Candidate.id.desc())
-        .limit(5)
-    ).all()
 
     return DashboardStatsResponse(
         open_jobs_count=open_jobs,
@@ -220,7 +223,6 @@ def get_dashboard_stats(
         status_counts=status_counts,
         candidates_with_duplicates=dup_count,
         human_reviewed_count=reviewed_count,
-        recent_candidates=[_candidate_to_summary(c) for c in recent],
     )
 
 
@@ -252,7 +254,10 @@ def upload_resume(
 
     file_sha = compute_file_sha256(content)
     text_sha = compute_text_sha256(raw_text)
-    stored_filename = save_pdf_safely(content, settings.upload_dir)
+    try:
+        stored_filename = save_pdf(content, settings)
+    except StorageError as exc:
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc))
 
     try:
         parsed, provider, model_name = analyze_resume(
@@ -265,10 +270,10 @@ def upload_resume(
             settings=settings,
         )
     except LLMServiceError as exc:
-        delete_stored_pdf(settings.upload_dir, stored_filename)
+        delete_pdf(stored_filename, settings)
         raise HTTPException(status_code=exc.status_code, detail=exc.detail)
     except Exception:
-        delete_stored_pdf(settings.upload_dir, stored_filename)
+        delete_pdf(stored_filename, settings)
         raise
 
     reconciled_matches = reconcile_skill_matches(
@@ -319,19 +324,7 @@ def upload_resume(
         db.add(candidate)
         db.flush()
 
-        # Warn on both sides, so HR opening the earlier candidate also sees the new copy.
-        for warning in duplicate_warnings:
-            other = db.get(Candidate, warning["candidate_id"])
-            if other is not None and all(w.get("candidate_id") != candidate.id for w in other.duplicate_warnings_json):
-                other.duplicate_warnings_json.append(
-                    {
-                        "candidate_id": candidate.id,
-                        "candidate_name": candidate.full_name or candidate.original_filename,
-                        "job_id": job.id,
-                        "job_title": job.title,
-                        "reasons": list(warning["reasons"]),
-                    }
-                )
+        add_reciprocal_warnings(db, candidate, job, duplicate_warnings)
 
         evaluation = Evaluation(
             candidate_id=candidate.id,
@@ -341,14 +334,7 @@ def upload_resume(
             coverage_breakdown_json=breakdown,
             experience_fit=experience_fit,
             summary=parsed.summary.strip(),
-            strengths_json=[
-                {
-                    "point": s.point,
-                    "evidence_quote": s.evidence_quote,
-                    "evidence_verified": verify_evidence_quote(s.evidence_quote, raw_text),
-                }
-                for s in parsed.strengths
-            ],
+            strengths_json=verified_strengths([p.model_dump() for p in parsed.strengths], raw_text),
             gaps_json=[g.model_dump() for g in parsed.gaps],
             interview_questions_json=[q.model_dump() for q in parsed.interview_questions],
             evaluation_source=provider,
@@ -366,7 +352,7 @@ def upload_resume(
         db.commit()
     except Exception:
         db.rollback()
-        delete_stored_pdf(settings.upload_dir, stored_filename)
+        delete_pdf(stored_filename, settings)
         raise
 
     loaded = _get_candidate_or_404(db, candidate.id)
@@ -522,10 +508,13 @@ def update_candidate(
                 candidate.total_experience_years, candidate.job.min_experience_years
             )
 
+    # Duplicate warnings live on both candidates, so every change here updates the other side too.
     if payload.dismiss_duplicate_warnings:
         candidate.duplicate_warnings_json = []
+        remove_warnings_pointing_to(db, candidate.id)
         other_changes.append("dismissed_duplicate_warnings")
     elif any(f in changed_extracted for f in ("full_name", "email", "phone")):
+        remove_warnings_pointing_to(db, candidate.id)
         candidate.duplicate_warnings_json = detect_likely_duplicates(
             db=db,
             job_id=candidate.job_id,
@@ -536,6 +525,7 @@ def update_candidate(
             full_name=candidate.full_name,
             exclude_candidate_id=candidate.id,
         )
+        add_reciprocal_warnings(db, candidate, candidate.job, list(candidate.duplicate_warnings_json))
 
     if payload.application_status is not None and candidate.application_status != payload.application_status:
         prev_status = candidate.application_status
@@ -695,14 +685,7 @@ def re_evaluate_candidate(
     ev.coverage_breakdown_json = breakdown
     ev.experience_fit = experience_fit
     ev.summary = parsed.summary.strip()
-    ev.strengths_json = [
-        {
-            "point": s.point,
-            "evidence_quote": s.evidence_quote,
-            "evidence_verified": verify_evidence_quote(s.evidence_quote, candidate.raw_resume_text),
-        }
-        for s in parsed.strengths
-    ]
+    ev.strengths_json = verified_strengths([p.model_dump() for p in parsed.strengths], candidate.raw_resume_text)
     ev.gaps_json = [g.model_dump() for g in parsed.gaps]
     ev.interview_questions_json = [q.model_dump() for q in parsed.interview_questions]
     ev.evaluation_source = provider
@@ -721,6 +704,32 @@ def re_evaluate_candidate(
     return _build_candidate_detail(db, refreshed)
 
 
+@router.delete("/{candidate_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_candidate(
+    candidate_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+) -> Response:
+    """Permanently delete a candidate, its evaluation, its stored PDF, and warnings pointing at it."""
+    settings = get_settings()
+    candidate = _get_candidate_or_404(db, candidate_id)
+    stored_pdf = candidate.stored_pdf_path
+    job_title = candidate.job.title if candidate.job else f"job #{candidate.job_id}"
+
+    remove_warnings_pointing_to(db, candidate_id)
+
+    # No name/email in the audit entry: a deletion may be a privacy erasure request.
+    _record_candidate_audit(
+        db, current_user.id, candidate_id, "deleted", f"Deleted candidate #{candidate_id} from '{job_title}'"
+    )
+    db.delete(candidate)  # evaluation goes with it (cascade)
+    db.commit()
+
+    # Remove the file only after the rows are gone, so a failed commit never loses the PDF.
+    delete_pdf(stored_pdf, settings)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)  # empty body, no JSON content-type
+
+
 @router.get("/{candidate_id}/pdf")
 def download_candidate_pdf(
     candidate_id: int,
@@ -732,17 +741,15 @@ def download_candidate_pdf(
     candidate = _get_candidate_or_404(db, candidate_id)
 
     try:
-        pdf_path = resolve_stored_pdf(settings.upload_dir, candidate.stored_pdf_path)
-    except PDFValidationError as exc:
-        raise HTTPException(status_code=exc.status_code, detail=exc.detail)
+        pdf_bytes = read_pdf(candidate.stored_pdf_path, settings)
+    except StorageError as exc:
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc))
 
-    if not pdf_path.exists():
+    if pdf_bytes is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Original PDF file not found.")
 
     safe_download_name = Path(candidate.original_filename).name.replace('"', "").replace("\r", "").replace("\n", "")
-    return FileResponse(
-        path=pdf_path,
-        media_type="application/pdf",
-        filename=safe_download_name or "resume.pdf",
-        content_disposition_type="inline",
-    )
+    # Non-ASCII names go in filename* (RFC 5987); latin-1 headers cannot carry them directly.
+    ascii_name = safe_download_name.encode("ascii", "ignore").decode() or "resume.pdf"
+    disposition = f'inline; filename="{ascii_name}"; filename*=UTF-8\'\'{quote(safe_download_name or "resume.pdf")}'
+    return Response(content=pdf_bytes, media_type="application/pdf", headers={"Content-Disposition": disposition})

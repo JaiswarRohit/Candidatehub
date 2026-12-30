@@ -181,6 +181,7 @@ class Candidate(Base):
     """Uploaded resume record with extracted details and human review metadata."""
 
     __tablename__ = "candidates"
+    __table_args__ = {"sqlite_autoincrement": True}  # never reuse ids of deleted candidates (new DBs only)
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
     job_id: Mapped[int] = mapped_column(ForeignKey("jobs.id", ondelete="CASCADE"), index=True, nullable=False)
@@ -277,3 +278,12 @@ class AuditLog(Base):
     created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utc_now, nullable=False)
 
     user: Mapped["User"] = relationship(back_populates="audit_logs")
+
+
+class RevokedToken(Base):
+    """Session token IDs signed out before they expired; checked on every request."""
+
+    __tablename__ = "revoked_tokens"
+
+    jti: Mapped[str] = mapped_column(String(64), primary_key=True)
+    expires_at: Mapped[datetime] = mapped_column(UTCDateTime(), index=True, nullable=False)
