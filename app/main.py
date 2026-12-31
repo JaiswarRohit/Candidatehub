@@ -98,7 +98,7 @@ def create_app(db_engine: Engine | None = None) -> FastAPI:
             # Revalidate with the ETag on every load so HR never runs stale JS/CSS after an update.
             response.headers.setdefault("Cache-Control", "no-cache")
         else:
-            # Pages, API data and PDFs are per-user: a CDN (Firebase Hosting) or shared cache must never keep them.
+            # Pages, API data and PDFs are per-user: a CDN or shared cache must never keep them.
             response.headers.setdefault("Cache-Control", "private, no-store")
         if path in ("/docs", "/redoc"):
             return response

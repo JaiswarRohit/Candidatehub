@@ -25,7 +25,7 @@ CandidateHub runs as a FastAPI web application backed by SQLite locally or Postg
 ### 2.2 Operating Environment
 - Runtime: Python 3.15+ (Windows / Linux / macOS)
 - Database: SQLite 3 locally (WAL mode, foreign keys enforced) or PostgreSQL (Supabase) online
-- Hosting: Docker container (single instance) on Render, Google Cloud Run / Firebase Hosting, or any host that runs the `Dockerfile`
+- Hosting: Docker container (single instance) on Render, or any host that runs the `Dockerfile`
 - Browser: Any modern desktop browser (Chrome, Edge, Firefox)
 
 ### 2.3 Design Constraints & Policies

@@ -83,7 +83,7 @@ def _client_ip(request: Request) -> str:
     entries = [e.strip() for e in request.headers.get("x-forwarded-for", "").split(",") if e.strip()]
     if hops and entries:
         # Each trusted proxy appends one entry, so the visitor is `hops` from the end
-        # (1 = Cloud Run directly, 2 = Firebase Hosting -> Cloud Run); earlier entries are visitor-supplied.
+        # (1 = one proxy in front, as on Render); earlier entries are visitor-supplied.
         return entries[-hops] if len(entries) >= hops else entries[0]
     return request.client.host if request.client else "unknown"
 

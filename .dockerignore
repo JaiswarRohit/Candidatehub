@@ -11,9 +11,3 @@ uploads
 sample_resumes
 tests
 docs
-cloudrun.env.yaml
-firebase.json
-firebase-public
-.firebaserc
-.firebase
-firebase-debug.log

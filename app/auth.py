@@ -18,7 +18,7 @@ from app.config import get_settings
 from app.database import get_db
 from app.models import RevokedToken, User
 
-COOKIE_NAME = "__session"  # Firebase Hosting forwards only a cookie with exactly this name to Cloud Run
+COOKIE_NAME = "candidatehub_session"
 JWT_ALGORITHM = "HS256"
 
 

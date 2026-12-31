@@ -1,6 +1,6 @@
 FROM python:3.15-slim
 
-# TRUSTED_PROXY_HOPS=1: Cloud Run's front end; set 2 when Firebase Hosting sits in front (see README).
+# TRUSTED_PROXY_HOPS=1: the host's single proxy in front of the app (Render).
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 TRUSTED_PROXY_HOPS=1
 WORKDIR /srv
 

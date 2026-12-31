@@ -92,35 +92,8 @@ Tests run against isolated temporary SQLite databases and temporary upload direc
 - Add Environment Variables: `APP_ENV=production`, `APP_SECRET_KEY`, `DATABASE_URL` (Session pooler string), `SUPABASE_URL`, `SUPABASE_SECRET_KEY`, `SUPABASE_BUCKET=resumes`, `LLM_PROVIDER=gemini`, `GEMINI_API_KEY`, `GEMINI_MODEL=gemini-3-flash-preview`. Set Health Check Path to `/health` (`TRUSTED_PROXY_HOPS=1` is already set in `Dockerfile`).
 - Open `https://<your-service>.onrender.com/health` (`database` and `storage` must both say `ok`), then **immediately** open `/login` and click **Create HR Account** to register Account #1 before locking self-registration.
 
----
-
-### Alternative: Firebase Hosting + Google Cloud Run + Supabase (Blaze Plan Required)
-
-If you prefer a `web.app` URL and have a billing card on Firebase's **Blaze** plan (monthly free quota applies; set a budget alert):
-
-**1. Firebase CLI setup:** create a project on Blaze, install `gcloud` + `firebase-tools`, then run `gcloud auth login`, `gcloud config set project <project-id>`, `firebase login`, `firebase use --add <project-id>`.
-**2. Create `cloudrun.env.yaml`** in the project folder (git-ignored and `.gcloudignore`-excluded):
-```yaml
-APP_ENV: production
-APP_SECRET_KEY: "<new 64-char random hex secret>"
-DATABASE_URL: "<Supabase session pooler string>"
-SUPABASE_URL: "https://<ref>.supabase.co"
-SUPABASE_SECRET_KEY: "<Supabase secret key>"
-SUPABASE_BUCKET: resumes
-LLM_PROVIDER: gemini
-GEMINI_API_KEY: "<your key>"
-TRUSTED_PROXY_HOPS: "2"
-```
-**3. Deploy & verify:**
-```powershell
-gcloud run deploy candidatehub --source . --region us-central1 --allow-unauthenticated --max-instances 1 --env-vars-file cloudrun.env.yaml
-firebase deploy --only hosting
-```
-Open `https://<project-id>.web.app/health` and register your HR account at `/login`.
-
-**Hosting notes**
-- **Google Sign-In on `web.app`:** Firebase Hosting forwards only `__session` and drops the OAuth flow cookie, so use email/password on `web.app` (Google Sign-In works directly on Render).
-- **Sleep / pause limits:** Render free sleeps after 15 min idle (~50s wake-up); Cloud Run scales to zero cleanly; Supabase pauses free projects after 7 days with zero activity; Firebase Hosting times out requests at 60s.
+**Notes**
+- Render's free plan sleeps after 15 minutes without visits; the next visit takes up to about a minute. Supabase's free plan pauses a project after 7 days with no activity.
 - Resumes contain personal data: they are stored in Supabase and sent to the configured AI provider.
 
 ## Optional: Google Sign-In (SSO) Setup
@@ -146,8 +119,8 @@ Password login works with no extra setup. To enable the **"Sign in with Google"*
   - `llm.py` — Gemini REST client (`x-goog-api-key` header, bounded `429`/`503` retries, lenient Pydantic JSON recovery, optional Groq/Ollama support)
   - `matching.py` — Typography-aware quote verification, deterministic skill coverage math, two-sided duplicate detection, hidden AI-instruction detection, and job-edit recalculation
 - **Database (`app/models.py`, `app/database.py`):** SQLite in `WAL` mode with foreign keys enabled locally, or PostgreSQL (Supabase) when `DATABASE_URL` points there (`users`, `jobs`, `candidates`, `evaluations`, `audit_logs`, `revoked_tokens`).
-- **Deployment (`Dockerfile`, `firebase.json`, `.dockerignore`, `.gcloudignore`):** single-worker container deployable on Render (no card) or Google Cloud Run behind Firebase Hosting; secrets and local data are never copied into the image or uploaded.
-- Detailed specs and diagrams live in [docs/SRS.md](docs/SRS.md), [docs/SPEC.md](docs/SPEC.md), [docs/SRE.md](docs/SRE.md), and [docs/TASKS.md](docs/TASKS.md). PDF copies can be generated locally with `scripts/export_docs_pdf.py` (not committed).
+- **Deployment (`Dockerfile`, `.dockerignore`):** single-worker container deployed on Render; secrets and local data are never copied into the image.
+- Detailed specs and diagrams live in [docs/SRS.md](docs/SRS.md), [docs/SPEC.md](docs/SPEC.md), and [docs/SRE.md](docs/SRE.md). PDF copies can be generated locally with `scripts/export_docs_pdf.py` (not committed).
 
 ---
 
@@ -159,7 +132,7 @@ Password login works with no extra setup. To enable the **"Sign in with Google"*
 ## Known Limitations & Assumptions
 1. **Text-based PDFs only (No OCR):** Image-only scanned PDFs or encrypted PDFs are rejected cleanly with HTTP `422` rather than returning empty or guessed data. Resumes over 5 pages are rejected too.
 2. **No automated migrations (v1):** Tables are created on startup, but changes to existing tables are not migrated. Locally, delete `data/candidatehub.db` and restart; on Supabase, change the table by hand or start a fresh database.
-3. **Single instance only:** Login lockout counts live in memory, so run one worker locally, on Render Free, or `--max-instances 1` on Cloud Run. Counts reset when the app restarts. If using Firebase Hosting in front of Cloud Run, the `*.run.app` address also stays reachable and requests sent there directly can fake the IP used for the per-IP limit (the per-email limit still applies).
+3. **Single instance only:** Login lockout counts live in memory, so run one worker (locally and on Render). Counts reset when the app restarts.
 4. **Gemini free-tier privacy & prompt injection:** Google AI Studio free-tier inputs may be used for model improvement (use synthetic/sample resumes, or a paid plan for real ones). Resume text is untrusted input: the prompt tells the AI to treat it as data only, hidden instructions are flagged to HR, and strict JSON schema parsing, quote verification, `clean_links()`, CSP headers, and HTML/DOM escaping prevent injected markup or links from executing in the HR UI.
 5. **Audit log detail granularity:** `audit_logs` records which fields changed and action summaries, not full before/after field diffs.
-6. **Not yet tested on a live Supabase project:** the Postgres schema and queries are checked against the Postgres dialect, and Supabase Storage calls are covered by mocked tests; run the `/health` check and one fake upload after the first deploy.
+6. **Gemini free-tier daily limit:** the free plan allows a limited number of requests per day (one per resume upload or re-evaluation); uploads return `429` once it is used up, until it resets at midnight Pacific time. A lighter model, Groq, or a paid plan raises the limit.

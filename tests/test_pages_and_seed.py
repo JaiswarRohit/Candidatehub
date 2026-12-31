@@ -241,13 +241,7 @@ def test_login_page_has_theme_toggle(client):
 
 
 def test_pages_and_api_are_never_cached_by_a_cdn(auth_client):
-    # Behind Firebase Hosting a cacheable response could be shown to another user.
+    # A cacheable response could be shown to another user by a CDN or shared proxy.
     for path in ("/dashboard", "/api/candidates", "/login", "/"):
         assert auth_client.get(path).headers["cache-control"] == "private, no-store", path
     assert auth_client.get("/static/js/theme.js").headers["cache-control"] == "no-cache"
-
-
-def test_session_cookie_is_the_one_firebase_hosting_forwards(client):
-    from app.auth import COOKIE_NAME
-
-    assert COOKIE_NAME == "__session"
